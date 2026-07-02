@@ -4,6 +4,7 @@ import com.council.api.dto.ErrorResponse;
 import com.council.api.dto.ProviderStatusResponse;
 import com.council.api.dto.ProviderScorecardResponse;
 import com.council.config.CouncilProperties;
+import com.council.config.ProviderMode;
 import com.council.metrics.ProviderScorecardService;
 import com.council.provider.LlmAdapter;
 import com.council.provider.ProviderPreflightAware;
@@ -168,14 +169,41 @@ public class HealthController {
     @GetMapping("/health")
     public ResponseEntity<Map<String, Object>> health() {
         List<LlmAdapter> available = registry.getAvailableDraftProviders();
+        Map<String, Object> ollamaStatus = ollamaAvailability();
+
+        String status = available.isEmpty() ? "DEGRADED" : "UP";
+        String degradedReason = null;
+
+        // In LOCAL_ONLY mode, derive degraded health from the Ollama provider
+        // status map — not just from available.isEmpty(). Ollama adapters can
+        // report enabled=true while their model is missing or server is down.
+        if (properties.getProviderMode() == ProviderMode.LOCAL_ONLY) {
+            boolean anyLocalUsable = false;
+            for (Object value : ollamaStatus.values()) {
+                if (value instanceof Map<?, ?> m) {
+                    if (Boolean.TRUE.equals(m.get("available"))) {
+                        anyLocalUsable = true;
+                        break;
+                    }
+                }
+            }
+            if (!anyLocalUsable) {
+                status = "DEGRADED";
+                degradedReason = "Provider mode is local_only but no ollama provider is currently usable";
+            }
+        }
+
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("status", available.isEmpty() ? "DEGRADED" : "UP");
+        body.put("status", status);
+        if (degradedReason != null) {
+            body.put("degradedReason", degradedReason);
+        }
         body.put("availableProviders", available.stream().map(LlmAdapter::providerName).toList());
         body.put("providerMode", properties.getProviderMode().configValue());
         body.put("routingEnabled", registry.isRoutingEnabled());
         body.put("research", researchAvailability());
         body.put("blackbox", blackboxAvailability());
-        body.put("ollama", ollamaAvailability());
+        body.put("ollama", ollamaStatus);
 
         Map<String, Object> cooldowns = new LinkedHashMap<>();
         circuitBreaker.getAllStates().forEach((name, state) -> {
