@@ -126,4 +126,91 @@ class OllamaProviderStatusTest {
         server.start();
         return "http://127.0.0.1:" + server.getAddress().getPort();
     }
+
+    // ── Degraded health tests for LOCAL_ONLY mode ──────────────────
+
+    @Test
+    void healthShowsDegradedWhenLocalOnlyAndAllOllamaUnavailable() throws Exception {
+        // Ollama is running but none of the configured models are installed
+        String baseUrl = startTagsServer("{\"models\":[{\"name\":\"unrelated-model:latest\"}]}");
+        HealthController controller = buildController(baseUrl, true, Map.of(
+                "qwen", model("ollama-qwen", "Qwen", "qwen2.5-coder:7b"),
+                "deepseek", model("ollama-deepseek", "DeepSeek", "deepseek-r1:8b")
+        ));
+
+        Map<String, Object> health = controller.health().getBody();
+        assertEquals("DEGRADED", health.get("status"));
+        assertNotNull(health.get("degradedReason"), "degradedReason should be present");
+    }
+
+    @Test
+    void healthShowsDegradedWhenLocalOnlyAndOllamaNotRunning() throws Exception {
+        // Point at an unreachable port — Ollama is not running
+        String unreachableUrl = "http://127.0.0.1:1";
+        HealthController controller = buildController(unreachableUrl, true, Map.of(
+                "qwen", model("ollama-qwen", "Qwen", "qwen2.5-coder:7b")
+        ));
+
+        Map<String, Object> health = controller.health().getBody();
+        assertEquals("DEGRADED", health.get("status"));
+        assertNotNull(health.get("degradedReason"), "degradedReason should be present");
+    }
+
+    @Test
+    void healthShowsDegradedWhenLocalOnlyAndOllamaDisabled() throws Exception {
+        // Ollama family is disabled entirely
+        HealthController controller = buildController("http://localhost:11434", false, Map.of(
+                "qwen", model("ollama-qwen", "Qwen", "qwen2.5-coder:7b")
+        ));
+
+        Map<String, Object> health = controller.health().getBody();
+        assertEquals("DEGRADED", health.get("status"));
+        assertNotNull(health.get("degradedReason"), "degradedReason should be present");
+    }
+
+    @Test
+    void healthNoDegradedReasonWhenAtLeastOneOllamaUsable() throws Exception {
+        // One model is installed, one is not — at least one is usable
+        String baseUrl = startTagsServer("{\"models\":[{\"name\":\"qwen2.5-coder:7b\"}]}");
+        HealthController controller = buildController(baseUrl, true, Map.of(
+                "qwen", model("ollama-qwen", "Qwen", "qwen2.5-coder:7b"),
+                "deepseek", model("ollama-deepseek", "DeepSeek", "deepseek-r1:8b")
+        ));
+
+        Map<String, Object> health = controller.health().getBody();
+        assertEquals("UP", health.get("status"));
+        assertNull(health.get("degradedReason"), "degradedReason should be absent");
+    }
+
+    // ── Shared builder ─────────────────────────────────────────────
+
+    private HealthController buildController(String baseUrl, boolean ollamaEnabled,
+                                             Map<String, OllamaProviderProperties.ModelConfig> models) {
+        CouncilProperties properties = new CouncilProperties();
+        properties.setProviderMode(ProviderMode.LOCAL_ONLY);
+        properties.setProviders(new HashMap<>());
+        properties.getRouting().setEnabled(true);
+        properties.getRouting().setProviderRoutes(new HashMap<>());
+
+        OllamaProviderProperties ollama = new OllamaProviderProperties();
+        ollama.setBaseUrl(baseUrl);
+        ollama.setEnabled(ollamaEnabled);
+        ollama.setModels(models);
+
+        OrchestrationMetrics metrics = new OrchestrationMetrics(new SimpleMeterRegistry());
+        ProviderCircuitBreaker breaker = new ProviderCircuitBreaker(properties, metrics);
+        ProviderCallExecutor executor = new ProviderCallExecutor(breaker, metrics, properties);
+        ObjectMapper mapper = new ObjectMapper();
+        RestClientFactory restClientFactory = new RestClientFactory();
+        OllamaAdapterFactory ollamaFactory = new OllamaAdapterFactory(ollama, properties, mapper,
+                mock(JsonResponseNormalizer.class), mock(ResponseMapper.class), executor, metrics,
+                restClientFactory, new OllamaModelAvailabilityService(ollama, mapper, restClientFactory));
+        BlackboxAdapterFactory blackboxFactory = new BlackboxAdapterFactory(new BlackboxProviderProperties(),
+                properties, mapper, mock(JsonResponseNormalizer.class), mock(ResponseMapper.class), executor,
+                metrics, mock(RestClientFactory.class));
+        ProviderRegistry registry = new ProviderRegistry(List.of(), breaker, properties,
+                new ProviderConcurrencyLimiter(), blackboxFactory, ollamaFactory);
+        return new HealthController(registry, breaker, new ProviderConcurrencyLimiter(),
+                mock(ProviderScorecardService.class), properties);
+    }
 }
