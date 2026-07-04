@@ -141,6 +141,10 @@ OLLAMA_BASE_URL=http://host.docker.internal:11434
 LOCAL_ONLY_REQUEST_TIMEOUT_SECONDS=180
 LOCAL_ONLY_DRAFT_TIMEOUT_SECONDS=120
 LOCAL_ONLY_PER_PROVIDER_DEADLINE_SECONDS=90
+COUNCIL_LOCAL_EXECUTION_MODE=sequential
+COUNCIL_LOCAL_MAX_CONCURRENCY=1
+COUNCIL_LOCAL_COHORT_SIZE=1
+COUNCIL_LOCAL_BETWEEN_MODEL_DELAY_MS=1000
 docker compose up -d --build
 ```
 
@@ -161,7 +165,24 @@ curl http://localhost:11434/api/tags
 
 Local models are slower and usually lower quality than elite hosted models, but they are excellent for free drafts, critics, summarization, offline demos, and a no-credit fallback backbone. Council still judges and calibrates local answers normally; it does not inflate scores because a provider is local.
 
-In `local_only`, Council selects all four enabled Ollama logical providers and uses the `LOCAL_ONLY_*` budget knobs so slower desktop inference does not fail under hosted-provider latency limits.
+In `local_only`, Council selects enabled Ollama logical providers but runs them through a local execution policy. The default is sequential execution with one local model at a time:
+
+```bash
+COUNCIL_LOCAL_EXECUTION_MODE=sequential
+COUNCIL_LOCAL_MAX_CONCURRENCY=1
+COUNCIL_LOCAL_COHORT_SIZE=1
+COUNCIL_LOCAL_BETWEEN_MODEL_DELAY_MS=1000
+```
+
+Use `COUNCIL_LOCAL_EXECUTION_MODE=small_cohort` or `parallel` only on hardware that can keep multiple local models loaded without timeouts. The `LOCAL_ONLY_*` budget knobs keep slower desktop inference from being judged by hosted-provider latency limits.
+
+Research in `local_only` defaults to prompt-provided evidence only. This keeps offline/no-credit runs from calling Tavily unexpectedly. To allow external research, set:
+
+```bash
+COUNCIL_RESEARCH_MODE=mixed
+COUNCIL_EXTERNAL_RESEARCH_ENABLED=true
+TAVILY_API_KEY=your-key
+```
 
 Blackbox AI has a provider-family configuration where each logical model appears as a separate Council provider.
 

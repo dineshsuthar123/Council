@@ -6,6 +6,7 @@ import com.council.api.dto.ProviderScorecardResponse;
 import com.council.config.CouncilProperties;
 import com.council.config.ProviderMode;
 import com.council.metrics.ProviderScorecardService;
+import com.council.orchestrator.LocalProviderExecutionPolicy;
 import com.council.provider.LlmAdapter;
 import com.council.provider.ProviderPreflightAware;
 import com.council.provider.ProviderRegistry;
@@ -200,6 +201,8 @@ public class HealthController {
         }
         body.put("availableProviders", available.stream().map(LlmAdapter::providerName).toList());
         body.put("providerMode", properties.getProviderMode().configValue());
+        body.put("localExecutionMode", new LocalProviderExecutionPolicy(properties.getOrchestrator())
+                .decide(properties.getProviderMode()).modeValue());
         body.put("routingEnabled", registry.isRoutingEnabled());
         body.put("research", researchAvailability());
         body.put("blackbox", blackboxAvailability());
@@ -290,10 +293,20 @@ public class HealthController {
         CouncilProperties.ResearchConfig research = properties.getResearch();
         boolean enabled = research.isEnabled();
         boolean configured = research.getApiKey() != null && !research.getApiKey().isBlank();
-        boolean available = enabled && configured;
+        String effectiveMode = research.getMode() == com.council.config.ResearchMode.AUTO
+                ? (properties.getProviderMode() == ProviderMode.LOCAL_ONLY ? "prompt_only" : "mixed")
+                : research.getMode().configValue();
+        boolean externalAllowed = enabled
+                && configured
+                && !"prompt_only".equals(effectiveMode)
+                && (properties.getProviderMode() != ProviderMode.LOCAL_ONLY || research.isExternalResearchEnabled());
+        boolean available = enabled && (configured || properties.getProviderMode() == ProviderMode.LOCAL_ONLY);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("enabled", enabled);
+        body.put("mode", effectiveMode);
+        body.put("externalResearchEnabled", research.isExternalResearchEnabled());
+        body.put("externalAllowed", externalAllowed);
         body.put("provider", research.getProvider());
         body.put("configured", configured);
         body.put("available", available);
@@ -301,6 +314,8 @@ public class HealthController {
         body.put("maxResults", research.getMaxResults());
         if (!enabled) {
             body.put("reason", "Research mode is disabled");
+        } else if (properties.getProviderMode() == ProviderMode.LOCAL_ONLY && !externalAllowed) {
+            body.put("reason", "Prompt-provided evidence mode; external research is skipped by local_only policy");
         } else if (!configured) {
             body.put("reason", "TAVILY_API_KEY is not configured");
         } else {

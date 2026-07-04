@@ -37,15 +37,16 @@ public class ResearchService {
     }
 
     public ResearchPack buildEvidencePack(String userQuery, TaskType taskType) {
+        ResearchModePolicy.Decision researchMode = new ResearchModePolicy(properties).decide();
         List<ResearchSource> promptSources = promptEvidenceParser == null
                 ? List.of()
                 : promptEvidenceParser.parse(userQuery);
         boolean requiresResearch = detector.requiresResearch(userQuery) || !promptSources.isEmpty();
         if (!properties.getResearch().isEnabled() && promptSources.isEmpty()) {
-            return ResearchPack.notRequired();
+            return ResearchPack.notRequired().withPolicy(researchMode.modeValue(), researchMode.externalSkippedReason());
         }
         if (!requiresResearch) {
-            return ResearchPack.notRequired();
+            return ResearchPack.notRequired().withPolicy(researchMode.modeValue(), researchMode.externalSkippedReason());
         }
 
         String reason = detector.reason(userQuery);
@@ -54,21 +55,20 @@ public class ResearchService {
         }
         List<String> queries = queryPlanner.plan(userQuery);
         if (queries.isEmpty() && promptSources.isEmpty()) {
-            return ResearchPack.unavailable(reason, queries, "No viable search query could be generated");
+            return ResearchPack.unavailable(reason, queries, "No viable search query could be generated")
+                    .withPolicy(researchMode.modeValue(), researchMode.externalSkippedReason());
         }
 
-        if (!properties.getResearch().isEnabled()) {
-            return promptOnly(reason, queries, promptSources, "External research unavailable: research mode disabled");
-        }
-
-        boolean externalConfigured = properties.getResearch().getApiKey() != null
-                && !properties.getResearch().getApiKey().isBlank();
-        if (!externalConfigured) {
-            String unavailable = "External research unavailable: TAVILY_API_KEY not configured";
+        if (!researchMode.externalAllowed()) {
+            String unavailable = researchMode.externalSkippedReason();
             if (!promptSources.isEmpty()) {
-                return promptOnly(reason, queries, promptSources, unavailable);
+                return promptOnly(reason, queries, promptSources, unavailable, researchMode);
             }
-            return ResearchPack.unavailable(reason, queries, "TAVILY_API_KEY is not configured");
+            String error = unavailable != null && unavailable.contains("TAVILY_API_KEY")
+                    ? "TAVILY_API_KEY is not configured"
+                    : unavailable;
+            return ResearchPack.unavailable(reason, queries, error)
+                    .withPolicy(researchMode.modeValue(), researchMode.externalSkippedReason());
         }
 
         try {
@@ -77,7 +77,8 @@ public class ResearchService {
             List<ResearchSource> combined = combine(promptSources, selection.included());
             if (combined.isEmpty()) {
                 return ResearchPack.withEvidence(reason, queries, List.of(),
-                        "Research provider returned no relevant sources", selection.warnings(), selection.excluded());
+                        "Research provider returned no relevant sources", selection.warnings(), selection.excluded())
+                        .withPolicy(researchMode.modeValue(), researchMode.externalSkippedReason());
             }
             log.info("[research] Built evidence pack for taskType={} with {} sources (promptProvided={})",
                     taskType, combined.size(), promptSources.size());
@@ -85,23 +86,27 @@ public class ResearchService {
             if (!promptSources.isEmpty() && !selection.included().isEmpty()) {
                 warnings.add("Using mixed prompt-provided and external evidence");
             }
-            return ResearchPack.withEvidence(reason, queries, combined, null, warnings, selection.excluded());
+            return ResearchPack.withEvidence(reason, queries, combined, null, warnings, selection.excluded())
+                    .withPolicy(researchMode.modeValue(), researchMode.externalSkippedReason());
         } catch (Exception e) {
             log.warn("[research] Evidence pack unavailable: {}", e.getMessage());
             if (!promptSources.isEmpty()) {
                 return promptOnly(reason, queries, promptSources,
-                        "External research unavailable: " + e.getMessage());
+                        "External research unavailable: " + e.getMessage(), researchMode);
             }
-            return ResearchPack.unavailable(reason, queries, e.getMessage());
+            return ResearchPack.unavailable(reason, queries, e.getMessage())
+                    .withPolicy(researchMode.modeValue(), researchMode.externalSkippedReason());
         }
     }
 
     private ResearchPack promptOnly(String reason,
                                     List<String> queries,
                                     List<ResearchSource> promptSources,
-                                    String unavailableReason) {
+                                    String unavailableReason,
+                                    ResearchModePolicy.Decision researchMode) {
         return ResearchPack.withEvidence(reason, queries, promptSources, unavailableReason,
-                List.of("Using prompt-provided evidence only"));
+                List.of("Using prompt-provided evidence only"))
+                .withPolicy(researchMode.modeValue(), researchMode.externalSkippedReason());
     }
 
     private List<ResearchSource> combine(List<ResearchSource> promptSources, List<ResearchSource> externalSources) {

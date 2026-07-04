@@ -321,6 +321,10 @@ council:
     local-only-request-timeout-seconds: ${LOCAL_ONLY_REQUEST_TIMEOUT_SECONDS:180}
     local-only-draft-timeout-seconds: ${LOCAL_ONLY_DRAFT_TIMEOUT_SECONDS:120}
     local-only-per-provider-deadline-seconds: ${LOCAL_ONLY_PER_PROVIDER_DEADLINE_SECONDS:90}
+    local-execution-mode: ${COUNCIL_LOCAL_EXECUTION_MODE:}
+    local-max-concurrency: ${COUNCIL_LOCAL_MAX_CONCURRENCY:1}
+    local-cohort-size: ${COUNCIL_LOCAL_COHORT_SIZE:1}
+    local-between-model-delay-ms: ${COUNCIL_LOCAL_BETWEEN_MODEL_DELAY_MS:1000}
     early-stop-enabled: true
     early-stop-quality-threshold: 0.88
     early-stop-min-improvement: 0.06
@@ -359,6 +363,8 @@ council:
   # ── Intelligent Routing ──
   research:
     enabled: true
+    mode: ${COUNCIL_RESEARCH_MODE:auto}
+    external-research-enabled: ${COUNCIL_EXTERNAL_RESEARCH_ENABLED:true}
     provider: tavily
     api-key: ${TAVILY_API_KEY:}
     base-url: https://api.tavily.com/search

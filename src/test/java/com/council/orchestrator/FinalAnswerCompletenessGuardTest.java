@@ -93,6 +93,32 @@ class FinalAnswerCompletenessGuardTest {
         assertTrue(composed.contains("Concrete Evidence Check"));
     }
 
+    @Test
+    @DisplayName("Repairs weak local research drafts into evidence-grounded recommendation")
+    void repairsWeakLocalResearchDraftWithPromptEvidence() {
+        ResearchPack pack = ResearchPack.withSources("Prompt evidence", List.of(), List.of(
+                new ResearchSource("S1", "Provider A pricing", "https://provider-a.example/pricing",
+                        "provider-a.example", "Official Provider A pricing page.", "2026-06-01", 0.9),
+                new ResearchSource("S2", "Provider B pricing", "https://provider-b.example/pricing",
+                        "provider-b.example", "Official Provider B pricing page. Provider B is cheaper.",
+                        "2026-06-01", 0.9),
+                new ResearchSource("S6", "Internal trace metrics", "internal://trace/provider-comparison",
+                        "internal", "Provider A success rate 99.2%, p95 latency 2.8s. Provider B success rate 96.4%, p95 latency 4.9s, average cost $0.21, and two degraded windows.",
+                        "2026-07-01", 0.95)
+        )).withPolicy("prompt_only", "External research skipped: research mode is prompt_only");
+
+        String composed = FinalAnswerCompletenessGuard.compose(
+                "Compare Provider A and Provider B pricing, latency, risks, and recommendation.",
+                "Provider B is probably best because it is cheaper.",
+                pack);
+
+        assertTemplateSections(composed);
+        assertTrue(composed.contains("Keep Provider A as the default"));
+        assertTrue(composed.contains("[S2]"));
+        assertTrue(composed.contains("[S6]"));
+        assertTrue(composed.contains("registered source IDs"));
+    }
+
     private void assertTemplateSections(String answer) {
         assertTrue(answer.contains("### Decision"));
         assertTrue(answer.contains("### Core Safety Reasoning"));

@@ -5,18 +5,28 @@ not wait for every possible provider when the marginal value is low.
 
 ## Research Mode
 
-Research mode is enabled by `council.research.enabled=true` and requires
-`TAVILY_API_KEY` for live evidence packs. Docker Compose passes the key through
-as an optional environment variable:
+Research mode is enabled by `council.research.enabled=true`. Live external
+research requires `TAVILY_API_KEY`, but Council can also build evidence packs
+from source material pasted directly into the prompt.
 
 ```bash
 TAVILY_API_KEY=tvly-...
 ```
 
-If the key is missing, the app stays up and health reports research as
-unavailable/degraded. The public product can still answer from model memory, but
-research-required prompts will carry a `ResearchPack` with the unavailable
-reason.
+`COUNCIL_RESEARCH_MODE` controls retrieval posture:
+
+| Mode | Behavior |
+| --- | --- |
+| `auto` | `local_only` becomes `prompt_only`; other provider modes become `mixed`. |
+| `prompt_only` | Parse prompt-provided sources only. No Tavily/search call is made. |
+| `external` | Use external research when configured. |
+| `mixed` | Combine prompt-provided sources with external search when allowed. |
+
+`local_only` defaults to prompt-only behavior so a no-credit/offline run does
+not unexpectedly call Tavily. To permit external research in local mode, set
+`COUNCIL_RESEARCH_MODE=mixed` and `COUNCIL_EXTERNAL_RESEARCH_ENABLED=true`.
+The effective mode and external-skip reason are returned from `/api/v1/health`
+and persisted on the `ResearchPack`.
 
 ## Default Budgets
 
@@ -72,6 +82,28 @@ requests:
 The selected mode is persisted in trace run diagnostics and surfaced in health
 and provider status responses.
 
+## Local Execution Policy
+
+Local models share one workstation's CPU/GPU memory, so Council does not treat
+them like hosted APIs. The local execution policy is controlled by:
+
+```bash
+COUNCIL_LOCAL_EXECUTION_MODE=sequential
+COUNCIL_LOCAL_MAX_CONCURRENCY=1
+COUNCIL_LOCAL_COHORT_SIZE=1
+COUNCIL_LOCAL_BETWEEN_MODEL_DELAY_MS=1000
+```
+
+| Execution mode | Use case |
+| --- | --- |
+| `sequential` | Default for `local_only`; safest for laptops and small GPUs. |
+| `small_cohort` | Default for non-local-only modes; runs a small local batch before escalation. |
+| `parallel` | For machines that can hold several local models concurrently. |
+
+If a local model times out, provider outcomes include a safe remediation message
+pointing operators to `COUNCIL_LOCAL_EXECUTION_MODE=sequential`,
+`COUNCIL_LOCAL_MAX_CONCURRENCY=1`, and the local provider deadline knobs.
+
 ## Ollama Local Provider Family
 
 Council can run without paid API credits by using Ollama's local `/api/chat`
@@ -111,12 +143,16 @@ OLLAMA_BASE_URL=http://host.docker.internal:11434
 LOCAL_ONLY_REQUEST_TIMEOUT_SECONDS=180
 LOCAL_ONLY_DRAFT_TIMEOUT_SECONDS=120
 LOCAL_ONLY_PER_PROVIDER_DEADLINE_SECONDS=90
+COUNCIL_LOCAL_EXECUTION_MODE=sequential
+COUNCIL_LOCAL_MAX_CONCURRENCY=1
+COUNCIL_LOCAL_COHORT_SIZE=1
+COUNCIL_LOCAL_BETWEEN_MODEL_DELAY_MS=1000
 ```
 
-`local_only` selects every enabled Ollama logical provider rather than applying
-the small hosted-provider fan-out caps. The longer `LOCAL_ONLY_*` budgets are
-used only in this mode and protect local CPU/GPU inference from the 12-22 second
-interactive deadlines used for hosted providers.
+`local_only` selects enabled Ollama logical providers, but the local execution
+policy controls how many are allowed to run at the same time. The longer
+`LOCAL_ONLY_*` budgets are used only in this mode and protect local CPU/GPU
+inference from the 12-22 second interactive deadlines used for hosted providers.
 
 Provider status checks `/api/tags` only. It does not run generation during
 normal health checks. If a model is missing, the status includes remediation

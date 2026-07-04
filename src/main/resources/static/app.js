@@ -386,13 +386,17 @@ async function loadHealth() {
     const statusClass = status === "UP" ? "up" : status === "DEGRADED" ? "degraded" : "down";
     els.health.innerHTML = `<span class="status-dot ${statusClass}"></span><span>${escapeHtml(status)}</span>`;
     const mode = health.providerMode ? humanize(health.providerMode) : null;
-    els.routing.textContent = `${health.routingEnabled ? "Enabled" : "Classic"}${mode ? ` / ${mode}` : ""}`;
+    const localMode = health.localExecutionMode ? humanize(health.localExecutionMode) : null;
+    els.routing.textContent = `${health.routingEnabled ? "Enabled" : "Classic"}${mode ? ` / ${mode}` : ""}${localMode ? ` / ${localMode}` : ""}`;
     els.available.textContent = Array.isArray(health.availableProviders) ? health.availableProviders.length : "--";
-    els.research.textContent = health.research?.available
-      ? "Ready"
-      : health.research?.enabled
-        ? "No key"
-        : "Off";
+    const researchMode = health.research?.mode ? humanize(health.research.mode) : null;
+    els.research.textContent = health.research?.externalAllowed
+      ? `External${researchMode ? ` / ${researchMode}` : ""}`
+      : health.research?.available
+        ? `Prompt only${researchMode ? ` / ${researchMode}` : ""}`
+        : health.research?.enabled
+          ? "No key"
+          : "Off";
   } catch (error) {
     els.health.innerHTML = `<span class="status-dot down"></span><span>Offline</span>`;
     els.routing.textContent = "--";
@@ -1075,8 +1079,11 @@ function researchPanel(pack) {
   const warnings = Array.isArray(pack.warnings) ? pack.warnings : [];
   const excludedSources = Array.isArray(pack.excludedSources) ? pack.excludedSources : [];
   const origin = pack.originSummary || (pack.hasPromptProvidedSources ? "Prompt-provided evidence" : "External research");
+  const researchMode = pack.researchMode ? humanize(pack.researchMode) : null;
   const statusClass = sources.length ? "up" : "degraded";
-  const statusText = sources.length ? `${sources.length} sources attached - ${origin}` : "Research unavailable";
+  const statusText = sources.length
+    ? `${sources.length} sources attached - ${origin}${researchMode ? ` / ${researchMode}` : ""}`
+    : `Research unavailable${researchMode ? ` / ${researchMode}` : ""}`;
   const sourceRows = sources.map((source) => {
     const href = safeExternalHref(source.url);
     const risk = source.injectionRisk || "LOW";
@@ -1099,6 +1106,7 @@ function researchPanel(pack) {
   }).join("");
   const warningRows = [
     ...(warnings || []),
+    ...(pack.externalResearchSkippedReason ? [pack.externalResearchSkippedReason] : []),
     ...(pack.researchUnavailableReason && sources.length
       ? [`${pack.researchUnavailableReason}. Prompt-provided sources were parsed and used.`]
       : [])

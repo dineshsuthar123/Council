@@ -23,7 +23,8 @@ public record ProviderRunDiagnostics(
         double runConfidence,
         String degradedRunStatus,
         EarlyStopDecision earlyStopDecision,
-        String providerMode
+        String providerMode,
+        String localExecutionMode
 ) {
     /** Compatibility constructor for traces created before outcome accounting existed. */
     public ProviderRunDiagnostics(int attemptedProviders,
@@ -34,31 +35,47 @@ public record ProviderRunDiagnostics(
                                   String degradedRunStatus) {
         this(attemptedProviders, attemptedProviders, validDraftProviders,
                 Math.max(0, attemptedProviders - validDraftProviders), 0, 0, 0,
-                providerCoverage, providerCoverage, runHealth, runConfidence, degradedRunStatus, null, null);
+                providerCoverage, providerCoverage, runHealth, runConfidence, degradedRunStatus,
+                null, null, null);
     }
 
     public static ProviderRunDiagnostics from(List<DraftResult> drafts) {
-        return fromOutcomes(ProviderOutcome.fromDraftResults(drafts), null, null);
+        return fromOutcomes(ProviderOutcome.fromDraftResults(drafts), null, null, null);
     }
 
     public static ProviderRunDiagnostics from(List<DraftResult> drafts, EarlyStopDecision earlyStopDecision) {
-        return fromOutcomes(ProviderOutcome.fromDraftResults(drafts), earlyStopDecision, null);
+        return fromOutcomes(ProviderOutcome.fromDraftResults(drafts), earlyStopDecision, null, null);
     }
 
     public static ProviderRunDiagnostics from(List<DraftResult> drafts,
                                               EarlyStopDecision earlyStopDecision,
                                               String providerMode) {
-        return fromOutcomes(ProviderOutcome.fromDraftResults(drafts), earlyStopDecision, providerMode);
+        return fromOutcomes(ProviderOutcome.fromDraftResults(drafts), earlyStopDecision, providerMode, null);
+    }
+
+    public static ProviderRunDiagnostics from(List<DraftResult> drafts,
+                                              EarlyStopDecision earlyStopDecision,
+                                              String providerMode,
+                                              String localExecutionMode) {
+        return fromOutcomes(ProviderOutcome.fromDraftResults(drafts), earlyStopDecision,
+                providerMode, localExecutionMode);
     }
 
     public static ProviderRunDiagnostics fromOutcomes(List<ProviderOutcome> outcomes,
                                                       EarlyStopDecision earlyStopDecision) {
-        return fromOutcomes(outcomes, earlyStopDecision, null);
+        return fromOutcomes(outcomes, earlyStopDecision, null, null);
     }
 
     public static ProviderRunDiagnostics fromOutcomes(List<ProviderOutcome> outcomes,
                                                       EarlyStopDecision earlyStopDecision,
                                                       String providerMode) {
+        return fromOutcomes(outcomes, earlyStopDecision, providerMode, null);
+    }
+
+    public static ProviderRunDiagnostics fromOutcomes(List<ProviderOutcome> outcomes,
+                                                      EarlyStopDecision earlyStopDecision,
+                                                      String providerMode,
+                                                      String localExecutionMode) {
         List<ProviderOutcome> safeOutcomes = outcomes == null ? List.of() : outcomes;
         int selected = safeOutcomes.size();
         int attempted = (int) safeOutcomes.stream().filter(ProviderOutcome::attempted).count();
@@ -87,6 +104,6 @@ public record ProviderRunDiagnostics(
         }
         return new ProviderRunDiagnostics(selected, attempted, valid, failed, skipped, earlySkipped, unavailable,
                 providerCoverage, attemptCoverage, runHealth, providerCoverage, status, earlyStopDecision,
-                providerMode);
+                providerMode, localExecutionMode);
     }
 }

@@ -18,6 +18,12 @@ class OllamaProviderPropertiesTest {
     void bindsFourLogicalProvidersAndLocalOnlyMode() {
         contextRunner.withPropertyValues(
                 "council.provider-mode=local_only",
+                "council.orchestrator.local-execution-mode=sequential",
+                "council.orchestrator.local-max-concurrency=1",
+                "council.orchestrator.local-cohort-size=1",
+                "council.orchestrator.local-between-model-delay-ms=1000",
+                "council.research.mode=prompt_only",
+                "council.research.external-research-enabled=false",
                 "council.providers.ollama.enabled=true",
                 "council.providers.ollama.base-url=http://host.docker.internal:11434",
                 "council.providers.ollama.defaults.timeout-ms=65000",
@@ -48,6 +54,12 @@ class OllamaProviderPropertiesTest {
             OllamaProviderProperties ollama = context.getBean(OllamaProviderProperties.class);
 
             assertEquals(ProviderMode.LOCAL_ONLY, council.getProviderMode());
+            assertEquals("sequential", council.getOrchestrator().getLocalExecutionMode());
+            assertEquals(1, council.getOrchestrator().getLocalMaxConcurrency());
+            assertEquals(1, council.getOrchestrator().getLocalCohortSize());
+            assertEquals(1000, council.getOrchestrator().getLocalBetweenModelDelayMs());
+            assertEquals("prompt_only", council.getResearch().getMode().configValue());
+            assertFalse(council.getResearch().isExternalResearchEnabled());
             assertEquals("http://host.docker.internal:11434", ollama.getBaseUrl());
             assertEquals(65_000, ollama.getDefaults().getTimeoutMs());
             assertEquals(0.15, ollama.getDefaults().getTemperature());

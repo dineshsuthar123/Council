@@ -109,6 +109,10 @@ public class CouncilProperties {
         private int localOnlyRequestTimeoutSeconds = 180;
         private int localOnlyDraftTimeoutSeconds = 120;
         private int localOnlyPerProviderDeadlineSeconds = 90;
+        private String localExecutionMode = "";
+        private int localMaxConcurrency = 1;
+        private int localCohortSize = 1;
+        private int localBetweenModelDelayMs = 1000;
         private boolean earlyStopEnabled = false;
         private double earlyStopQualityThreshold = 0.88;
         private double earlyStopMinImprovement = 0.06;
@@ -138,6 +142,14 @@ public class CouncilProperties {
         public void setLocalOnlyDraftTimeoutSeconds(int localOnlyDraftTimeoutSeconds) { this.localOnlyDraftTimeoutSeconds = localOnlyDraftTimeoutSeconds; }
         public int getLocalOnlyPerProviderDeadlineSeconds() { return localOnlyPerProviderDeadlineSeconds; }
         public void setLocalOnlyPerProviderDeadlineSeconds(int localOnlyPerProviderDeadlineSeconds) { this.localOnlyPerProviderDeadlineSeconds = localOnlyPerProviderDeadlineSeconds; }
+        public String getLocalExecutionMode() { return localExecutionMode; }
+        public void setLocalExecutionMode(String localExecutionMode) { this.localExecutionMode = localExecutionMode; }
+        public int getLocalMaxConcurrency() { return localMaxConcurrency; }
+        public void setLocalMaxConcurrency(int localMaxConcurrency) { this.localMaxConcurrency = localMaxConcurrency; }
+        public int getLocalCohortSize() { return localCohortSize; }
+        public void setLocalCohortSize(int localCohortSize) { this.localCohortSize = localCohortSize; }
+        public int getLocalBetweenModelDelayMs() { return localBetweenModelDelayMs; }
+        public void setLocalBetweenModelDelayMs(int localBetweenModelDelayMs) { this.localBetweenModelDelayMs = localBetweenModelDelayMs; }
         public boolean isEarlyStopEnabled() { return earlyStopEnabled; }
         public void setEarlyStopEnabled(boolean earlyStopEnabled) { this.earlyStopEnabled = earlyStopEnabled; }
         public double getEarlyStopQualityThreshold() { return earlyStopQualityThreshold; }
@@ -196,6 +208,8 @@ public class CouncilProperties {
 
     public static class ResearchConfig {
         private boolean enabled = true;
+        private ResearchMode mode = ResearchMode.AUTO;
+        private boolean externalResearchEnabled = true;
         private String provider = "tavily";
         private String apiKey = "";
         private String baseUrl = "https://api.tavily.com/search";
@@ -205,6 +219,10 @@ public class CouncilProperties {
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public ResearchMode getMode() { return ResearchMode.safe(mode); }
+        public void setMode(ResearchMode mode) { this.mode = ResearchMode.safe(mode); }
+        public boolean isExternalResearchEnabled() { return externalResearchEnabled; }
+        public void setExternalResearchEnabled(boolean externalResearchEnabled) { this.externalResearchEnabled = externalResearchEnabled; }
         public String getProvider() { return provider; }
         public void setProvider(String provider) { this.provider = provider; }
         public String getApiKey() { return apiKey; }

@@ -77,6 +77,7 @@ public class ReasoningOrchestrator {
     private final ResearchPromptAugmenter researchPromptAugmenter;
     private final InvariantViolationCritic invariantViolationCritic;
     private final EarlyStopPolicy earlyStopPolicy;
+    private final LocalProviderExecutionPolicy localExecutionPolicy;
     private final CouncilProperties.OrchestratorConfig orchestratorConfig;
     private final Map<String, CouncilProperties.ProviderConfig> providerConfigs;
     private final long draftTimeoutSeconds;
@@ -119,6 +120,7 @@ public class ReasoningOrchestrator {
         this.invariantViolationCritic = new InvariantViolationCritic();
         this.earlyStopPolicy = new EarlyStopPolicy();
         this.orchestratorConfig = properties.getOrchestrator();
+        this.localExecutionPolicy = new LocalProviderExecutionPolicy(orchestratorConfig);
         this.providerConfigs = properties.getProviders() == null ? Map.of() : Map.copyOf(properties.getProviders());
         this.draftTimeoutSeconds = positiveOrDefault(
                 orchestratorConfig.getDraftTimeoutSeconds(), DEFAULT_DRAFT_TIMEOUT_SECONDS);
@@ -174,6 +176,7 @@ public class ReasoningOrchestrator {
             emit(traceId, "CLASSIFY", "done", "Prompt classified as " + taskType, startTime,
                     Map.of("taskType", taskType.name(),
                             "providerMode", providerModeValue(),
+                            "localExecutionMode", localExecutionPolicy.decide(providerMode()).modeValue(),
                             "requestTimeoutSeconds", budget.requestTimeoutSeconds(),
                             "draftTimeoutSeconds", budget.draftTimeoutSeconds(),
                             "perProviderDeadlineSeconds", budget.perProviderDeadlineSeconds(),
@@ -189,16 +192,23 @@ public class ReasoningOrchestrator {
                     ? userQuery
                     : researchPromptAugmenter.augment(userQuery, researchPack);
             if (researchPack.required()) {
+                Map<String, Object> researchDetails = new LinkedHashMap<>();
+                researchDetails.put("researchRequired", true);
+                researchDetails.put("researchMode", researchPack.researchMode());
+                researchDetails.put("sourceCount", researchPack.sources().size());
+                researchDetails.put("originSummary", researchPack.originSummary());
+                researchDetails.put("warnings", researchPack.warnings());
+                researchDetails.put("queries", researchPack.queries());
+                if (researchPack.externalResearchSkippedReason() != null) {
+                    researchDetails.put("externalResearchSkippedReason",
+                            researchPack.externalResearchSkippedReason());
+                }
                 emit(traceId, "CLASSIFY", researchPack.hasSources() ? "done" : "degraded",
                         researchPack.hasSources()
                                 ? "Research evidence pack built"
                                 : "Research required but evidence unavailable",
                         startTime,
-                        Map.of("researchRequired", true,
-                                "sourceCount", researchPack.sources().size(),
-                                "originSummary", researchPack.originSummary(),
-                                "warnings", researchPack.warnings(),
-                                "queries", researchPack.queries()));
+                        researchDetails);
             }
 
             // 1. Select providers (routing-aware or legacy), with task type
@@ -216,6 +226,8 @@ public class ReasoningOrchestrator {
             emit(traceId, "ROUTE", "done", providers.size() + " draft providers selected", startTime,
                     Map.of("providers", providers.stream().map(LlmAdapter::providerName).toList(),
                             "routingEnabled", registry.isRoutingEnabled(),
+                            "providerMode", providerModeValue(),
+                            "localExecutionMode", localExecutionPolicy.decide(providerMode()).modeValue(),
                             "requestBudgetRemainingMs", budget.remainingMillis()));
 
             // 2. Draft phase
@@ -228,7 +240,7 @@ public class ReasoningOrchestrator {
             traceDraftsForFailure = traceDrafts;
             ProviderRunDiagnostics initialRunDiagnostics =
                     ProviderRunDiagnostics.from(allDrafts, initialDraftPhase.earlyStopDecision(),
-                            providerModeValue());
+                            providerModeValue(), initialDraftPhase.localExecutionMode());
 
             List<DraftResult> successfulDrafts = allDrafts.stream()
                     .filter(DraftResult::isSuccess).toList();
@@ -361,7 +373,7 @@ public class ReasoningOrchestrator {
                                     constraintFailureResponse(traceId, finalFailed), researchPack)
                                     .withRunDiagnostics(ProviderRunDiagnostics.from(traceDrafts,
                                             initialDraftPhase.earlyStopDecision(),
-                                            providerModeValue()))
+                                            providerModeValue(), initialDraftPhase.localExecutionMode()))
                                     .withProviderFailures(ProviderFailureDetails.fromDraftResults(traceDrafts))
                                     .withProviderOutcomes(ProviderOutcome.fromDraftResults(traceDrafts));
                             persistTrace(traceId, userQuery, traceDrafts, finalCritic, null, failure, startTime);
@@ -447,7 +459,7 @@ public class ReasoningOrchestrator {
                     .withResearch(researchPack)
                     .withInvariants(finalQuality.invariants())
                     .withRunDiagnostics(ProviderRunDiagnostics.from(traceDrafts, initialDraftPhase.earlyStopDecision(),
-                            providerModeValue()))
+                            providerModeValue(), initialDraftPhase.localExecutionMode()))
                     .withProviderFailures(ProviderFailureDetails.fromDraftResults(traceDrafts))
                     .withProviderOutcomes(ProviderOutcome.fromDraftResults(traceDrafts));
 
@@ -541,17 +553,20 @@ public class ReasoningOrchestrator {
                                                    ResearchPack researchPack) {
         if (providers == null || providers.isEmpty()) {
             return new DraftPhaseResult(List.of(), EarlyStopDecision.continueWaiting(
-                    budget.taskType(), budget.earlyStopQualityThreshold(), 0, 0, List.of("no_selected_providers")));
+                    budget.taskType(), budget.earlyStopQualityThreshold(), 0, 0, List.of("no_selected_providers")),
+                    localExecutionPolicy.decide(providerMode()).modeValue());
         }
 
         ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
         try {
+            LocalProviderExecutionPolicy.Decision localExecution = localExecutionPolicy.decide(providerMode());
             ExecutorCompletionService<DraftResult> completionService =
                     new ExecutorCompletionService<>(executor);
             Map<Future<DraftResult>, LlmAdapter> pending = new LinkedHashMap<>();
             Map<String, DraftResult> resultsByProvider = new LinkedHashMap<>();
             Map<String, Long> providerDeadlines = new HashMap<>();
             Deque<LlmAdapter> unsubmitted = new ArrayDeque<>(providers);
+            long[] lastLocalSubmissionNanos = new long[] {0L};
             long now = System.nanoTime();
             long phaseDeadlineNanos = Math.min(
                     budget.requestDeadlineNanos(),
@@ -565,7 +580,8 @@ public class ReasoningOrchestrator {
             boolean schedulingStopped = false;
 
             submitProvidersUntil(pending, providerDeadlines, completionService, unsubmitted, request, budget,
-                    phaseDeadlineNanos, requirements.minValidDraftsBeforeEarlyStop());
+                    phaseDeadlineNanos, requirements.minValidDraftsBeforeEarlyStop(),
+                    localExecution, lastLocalSubmissionNanos);
 
             while (!pending.isEmpty() || !unsubmitted.isEmpty()) {
                 cancelExpiredDrafts(pending, resultsByProvider, providerDeadlines, budget);
@@ -613,7 +629,7 @@ public class ReasoningOrchestrator {
                             ? pending.size() + unsubmitted.size()
                             : Math.max(1, requirements.minValidDraftsBeforeEarlyStop() - validDrafts);
                     submitProvidersUntil(pending, providerDeadlines, completionService, unsubmitted, request, budget,
-                            phaseDeadlineNanos, targetPending);
+                            phaseDeadlineNanos, targetPending, localExecution, lastLocalSubmissionNanos);
                 }
             }
 
@@ -624,7 +640,7 @@ public class ReasoningOrchestrator {
                     ordered.add(result);
                 }
             }
-            return new DraftPhaseResult(List.copyOf(ordered), latestEarlyStop);
+            return new DraftPhaseResult(List.copyOf(ordered), latestEarlyStop, localExecution.modeValue());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("[orchestrator] Draft phase interrupted");
@@ -636,7 +652,8 @@ public class ReasoningOrchestrator {
                     .toList();
             return new DraftPhaseResult(interrupted, EarlyStopDecision.continueWaiting(
                     budget.taskType(), budget.earlyStopQualityThreshold(), providers.size(), 0,
-                    List.of("draft_phase_interrupted")));
+                    List.of("draft_phase_interrupted")),
+                    localExecutionPolicy.decide(providerMode()).modeValue());
         } finally {
             executor.shutdownNow();
         }
@@ -649,9 +666,16 @@ public class ReasoningOrchestrator {
                                       DraftRequest request,
                                       ExecutionBudget budget,
                                       long phaseDeadlineNanos,
-                                      int targetPending) {
+                                      int targetPending,
+                                      LocalProviderExecutionPolicy.Decision localExecution,
+                                      long[] lastLocalSubmissionNanos) throws InterruptedException {
         while (pending.size() < targetPending && !unsubmitted.isEmpty()) {
-            LlmAdapter provider = unsubmitted.removeFirst();
+            LlmAdapter provider = unsubmitted.peekFirst();
+            if (!localExecution.canSubmit(provider, pending.values())) {
+                return;
+            }
+            unsubmitted.removeFirst();
+            pauseBetweenLocalSubmissions(provider, localExecution, lastLocalSubmissionNanos);
             Future<DraftResult> future = completionService.submit(() -> executeDraftProvider(provider, request));
             pending.put(future, provider);
             long providerDeadline = System.nanoTime()
@@ -692,7 +716,7 @@ public class ReasoningOrchestrator {
                         TimeUnit.SECONDS.toMillis(providerDeadlineSeconds(provider, budget)),
                         ProviderFailureDetails.local(provider.providerName(), provider.modelName(),
                                 ProviderFailureCategory.TIMEOUT,
-                                "Draft generation timed out after per-provider deadline",
+                                localTimeoutMessage(provider),
                                 TimeUnit.SECONDS.toMillis(providerDeadlineSeconds(provider, budget)))));
                 metrics.recordBudgetStop("provider_deadline_exceeded", budget.taskType().name());
                 metrics.recordDegradedMode("provider_deadline_exceeded");
@@ -737,6 +761,32 @@ public class ReasoningOrchestrator {
         }
         long remaining = remainingMillisZero(nextDeadline);
         return Math.max(1L, Math.min(250L, remaining));
+    }
+
+    private void pauseBetweenLocalSubmissions(LlmAdapter provider,
+                                              LocalProviderExecutionPolicy.Decision localExecution,
+                                              long[] lastLocalSubmissionNanos) throws InterruptedException {
+        if (!localExecution.isLocal(provider) || localExecution.betweenModelDelayMs() <= 0) {
+            return;
+        }
+        long last = lastLocalSubmissionNanos[0];
+        if (last > 0) {
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - last);
+            long remainingDelay = localExecution.betweenModelDelayMs() - elapsedMs;
+            if (remainingDelay > 0) {
+                Thread.sleep(remainingDelay);
+            }
+        }
+        lastLocalSubmissionNanos[0] = System.nanoTime();
+    }
+
+    private String localTimeoutMessage(LlmAdapter provider) {
+        if (!ProviderMode.isLocalProvider(provider.providerName())) {
+            return "Draft generation timed out after per-provider deadline";
+        }
+        return "Local Ollama draft timed out after its per-provider deadline. "
+                + "Use COUNCIL_LOCAL_EXECUTION_MODE=sequential and COUNCIL_LOCAL_MAX_CONCURRENCY=1 "
+                + "on constrained GPU/CPU machines, or increase LOCAL_ONLY_PER_PROVIDER_DEADLINE_SECONDS.";
     }
 
     private double expectedRemainingCeiling(Collection<LlmAdapter> pendingProviders) {
@@ -1249,7 +1299,9 @@ public class ReasoningOrchestrator {
         }
     }
 
-    private record DraftPhaseResult(List<DraftResult> drafts, EarlyStopDecision earlyStopDecision) {}
+    private record DraftPhaseResult(List<DraftResult> drafts,
+                                    EarlyStopDecision earlyStopDecision,
+                                    String localExecutionMode) {}
 
     private record CalibratedFinalQuality(double score,
                                            Map<String, Double> dimensions,

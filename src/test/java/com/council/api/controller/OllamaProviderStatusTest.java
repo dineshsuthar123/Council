@@ -180,6 +180,10 @@ class OllamaProviderStatusTest {
         Map<String, Object> health = controller.health().getBody();
         assertEquals("UP", health.get("status"));
         assertNull(health.get("degradedReason"), "degradedReason should be absent");
+        assertEquals("sequential", health.get("localExecutionMode"));
+        Map<String, Object> research = (Map<String, Object>) health.get("research");
+        assertEquals("prompt_only", research.get("mode"));
+        assertEquals(false, research.get("externalAllowed"));
     }
 
     // ── Shared builder ─────────────────────────────────────────────

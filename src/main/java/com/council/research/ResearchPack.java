@@ -24,7 +24,9 @@ public record ResearchPack(
         boolean hasCitationRegistry,
         String researchUnavailableReason,
         List<String> warnings,
-        List<ResearchSource> excludedSources
+        List<ResearchSource> excludedSources,
+        String researchMode,
+        String externalResearchSkippedReason
 ) {
     public ResearchPack(boolean required,
                         boolean attempted,
@@ -33,7 +35,7 @@ public record ResearchPack(
                         List<ResearchSource> sources,
                         String errorMessage) {
         this(required, attempted, reason, queries, sources, errorMessage,
-                null, false, false, false, false, null, List.of(), List.of());
+                null, false, false, false, false, null, List.of(), List.of(), null, null);
     }
 
     public ResearchPack(boolean required,
@@ -51,7 +53,7 @@ public record ResearchPack(
                         List<String> warnings) {
         this(required, attempted, reason, queries, sources, errorMessage, originSummary, hasExternalResearch,
                 hasPromptProvidedSources, hasInternalTraceSources, hasCitationRegistry, researchUnavailableReason,
-                warnings, List.of());
+                warnings, List.of(), null, null);
     }
 
     public ResearchPack {
@@ -59,6 +61,10 @@ public record ResearchPack(
         sources = sources == null ? List.of() : List.copyOf(sources);
         warnings = warnings == null ? List.of() : List.copyOf(warnings);
         excludedSources = excludedSources == null ? List.of() : List.copyOf(excludedSources);
+        researchMode = researchMode == null || researchMode.isBlank() ? null : researchMode.trim();
+        externalResearchSkippedReason = externalResearchSkippedReason == null || externalResearchSkippedReason.isBlank()
+                ? null
+                : externalResearchSkippedReason.trim();
         hasExternalResearch = hasExternalResearch || sources.stream()
                 .anyMatch(source -> source.origin() == EvidenceOrigin.EXTERNAL_RESEARCH);
         hasPromptProvidedSources = hasPromptProvidedSources || sources.stream()
@@ -94,7 +100,7 @@ public record ResearchPack(
                                             String researchUnavailableReason,
                                             List<String> warnings) {
         return new ResearchPack(true, true, reason, queries, sources, researchUnavailableReason,
-                null, false, false, false, false, researchUnavailableReason, warnings, List.of());
+                null, false, false, false, false, researchUnavailableReason, warnings, List.of(), null, null);
     }
 
     public static ResearchPack withEvidence(String reason,
@@ -104,7 +110,13 @@ public record ResearchPack(
                                             List<String> warnings,
                                             List<ResearchSource> excludedSources) {
         return new ResearchPack(true, true, reason, queries, sources, researchUnavailableReason,
-                null, false, false, false, false, researchUnavailableReason, warnings, excludedSources);
+                null, false, false, false, false, researchUnavailableReason, warnings, excludedSources, null, null);
+    }
+
+    public ResearchPack withPolicy(String researchMode, String externalResearchSkippedReason) {
+        return new ResearchPack(required, attempted, reason, queries, sources, errorMessage, originSummary,
+                hasExternalResearch, hasPromptProvidedSources, hasInternalTraceSources, hasCitationRegistry,
+                researchUnavailableReason, warnings, excludedSources, researchMode, externalResearchSkippedReason);
     }
 
     public boolean hasSources() {

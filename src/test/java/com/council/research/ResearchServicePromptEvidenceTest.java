@@ -1,6 +1,7 @@
 package com.council.research;
 
 import com.council.config.CouncilProperties;
+import com.council.config.ProviderMode;
 import com.council.judge.TaskType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -42,6 +43,32 @@ class ResearchServicePromptEvidenceTest {
         assertEquals("External research unavailable: TAVILY_API_KEY not configured",
                 pack.researchUnavailableReason());
         assertTrue(pack.warnings().contains("Using prompt-provided evidence only"));
+        assertEquals("mixed", pack.researchMode());
+        verify(client, never()).search(anyList(), anyInt());
+    }
+
+    @Test
+    @DisplayName("local_only uses prompt-provided evidence without external search even when Tavily key exists")
+    void localOnlyUsesPromptOnlyResearchMode() {
+        ResearchClient client = mock(ResearchClient.class);
+        CouncilProperties properties = new CouncilProperties();
+        properties.setProviderMode(ProviderMode.LOCAL_ONLY);
+        properties.getResearch().setEnabled(true);
+        properties.getResearch().setApiKey("test-key");
+
+        ResearchService service = new ResearchService(properties,
+                new ResearchNeedDetector(),
+                new ResearchQueryPlanner(),
+                client,
+                new PromptProvidedEvidenceParser());
+
+        ResearchPack pack = service.buildEvidencePack(hardResearchPrompt(), TaskType.RESEARCH_REQUIRED);
+
+        assertTrue(pack.hasSources());
+        assertFalse(pack.hasExternalResearch());
+        assertEquals("prompt_only", pack.researchMode());
+        assertEquals("External research skipped: research mode is prompt_only",
+                pack.externalResearchSkippedReason());
         verify(client, never()).search(anyList(), anyInt());
     }
 

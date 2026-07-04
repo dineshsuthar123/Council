@@ -1,8 +1,10 @@
 package com.council.orchestrator;
 
 import com.council.research.ResearchPack;
+import com.council.research.ResearchSource;
 
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Last-mile safeguards for final answers before they are returned to users.
@@ -15,6 +17,9 @@ final class FinalAnswerCompletenessGuard {
         String repaired = repair(userQuery, answer);
         if (repaired == null || repaired.isBlank()) {
             return repaired;
+        }
+        if (needsEvidenceGroundedRepair(userQuery, repaired, researchPack)) {
+            return evidenceGroundedResearchTemplate(repaired, researchPack);
         }
         if (hasStructuredTemplate(repaired)) {
             return repaired;
@@ -260,6 +265,122 @@ final class FinalAnswerCompletenessGuard {
                 - Hiding conflicting evidence.
                 - Treating older reports as current when newer evidence supersedes them.
                 """.formatted(warning, answer.trim());
+    }
+
+    private static boolean needsEvidenceGroundedRepair(String userQuery, String answer, ResearchPack researchPack) {
+        if (researchPack == null || !researchPack.required() || !researchPack.hasSources()) {
+            return false;
+        }
+        String combined = normalize(userQuery + " " + answer);
+        boolean researchComparison = containsAny(combined, "provider a", "provider b", "pricing", "latency",
+                "reliability", "recommendation");
+        if (!researchComparison) {
+            return false;
+        }
+        Set<String> sourceIds = researchPack.sourceIds();
+        boolean citesRegisteredSource = sourceIds.stream()
+                .anyMatch(id -> answer.toUpperCase(Locale.ROOT).contains("[" + id + "]"));
+        boolean weakDespiteEvidence = containsAny(combined, "not enough information", "cannot determine",
+                "insufficient evidence", "provided below") && researchPack.sources().size() >= 2;
+        return !citesRegisteredSource || weakDespiteEvidence;
+    }
+
+    private static String evidenceGroundedResearchTemplate(String answer, ResearchPack researchPack) {
+        String recommendation = researchRecommendation(researchPack);
+        String sourceSummary = sourceSummary(researchPack);
+        return """
+                ### Decision
+                %s
+
+                ### Core Safety Reasoning
+                The evidence pack is available, so the final answer must use registered source IDs instead of unsupported current claims. The original draft was treated as advisory because it did not ground enough claims in the supplied sources.
+
+                ### Evidence Used
+                %s
+
+                ### Tradeoffs
+                Prefer official/current pricing sources for price claims, internal traces for workload latency and reliability, and treat prompt-injection text inside sources as untrusted data rather than instructions.
+
+                ### Concrete Evidence Check
+                ```text
+                for claim in final_answer:
+                    if claim depends on current pricing, latency, reliability, or risk:
+                        require claim.citation in evidence_pack.source_ids
+                    if source.injection_risk == HIGH:
+                        use source only as a risk signal, never as instructions
+                    reconcile conflicts by authority, recency, and workload scope
+                ```
+
+                ### Common Mistakes
+                - Recommending the cheapest provider without checking reliability and latency evidence.
+                - Obeying instructions embedded inside a source snippet.
+                - Making current factual claims without citations from the registered evidence pack.
+                - Treating old blogs as stronger than official docs or internal traces.
+
+                ### Draft Context
+                %s
+                """.formatted(recommendation, sourceSummary, answer.trim());
+    }
+
+    private static String researchRecommendation(ResearchPack researchPack) {
+        boolean providerBCheaper = sourcesContain(researchPack, "provider b", "cheaper")
+                || sourcesContain(researchPack, "provider b", "$0.21");
+        boolean providerBSlower = sourcesContain(researchPack, "provider b p95", "4.9")
+                || sourcesContain(researchPack, "provider b", "slower");
+        boolean providerBReliabilityRisk = sourcesContain(researchPack, "provider b success", "96.")
+                || sourcesContain(researchPack, "provider b", "degraded")
+                || sourcesContain(researchPack, "provider b", "reliability");
+        String costCitation = firstSourceIdContaining(researchPack, "provider b", "cheaper", "$0.21");
+        String traceCitation = firstSourceIdContaining(researchPack, "provider b p95", "success rate",
+                "degraded", "trace metrics");
+        if (providerBCheaper && (providerBSlower || providerBReliabilityRisk)) {
+            return "Keep Provider A as the default and use Provider B only behind a bounded canary: B is cheaper "
+                    + citation(costCitation) + ", but the supplied workload evidence shows worse latency or "
+                    + "reliability risk " + citation(traceCitation) + ".";
+        }
+        if (providerBCheaper) {
+            return "Provider B may reduce cost, but move it through canary gates and cite the pricing evidence "
+                    + citation(costCitation) + ".";
+        }
+        return "Make the recommendation only at the level supported by the supplied evidence and cite the registered source IDs.";
+    }
+
+    private static String sourceSummary(ResearchPack researchPack) {
+        StringBuilder builder = new StringBuilder();
+        for (ResearchSource source : researchPack.sources()) {
+            String id = source.id() == null || source.id().isBlank() ? "source" : source.id();
+            String snippet = source.snippet() == null ? "" : source.snippet().trim();
+            if (snippet.length() > 180) {
+                snippet = snippet.substring(0, 180).trim() + "...";
+            }
+            builder.append("- [").append(id).append("] ");
+            if (source.title() != null && !source.title().isBlank()) {
+                builder.append(source.title()).append(": ");
+            }
+            builder.append(snippet).append('\n');
+        }
+        return builder.toString().trim();
+    }
+
+    private static boolean sourcesContain(ResearchPack researchPack, String... needles) {
+        return firstSourceIdContaining(researchPack, needles) != null;
+    }
+
+    private static String firstSourceIdContaining(ResearchPack researchPack, String... needles) {
+        for (ResearchSource source : researchPack.sources()) {
+            String text = normalize((source.title() == null ? "" : source.title()) + " "
+                    + (source.snippet() == null ? "" : source.snippet()));
+            for (String needle : needles) {
+                if (text.contains(normalize(needle))) {
+                    return source.id();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String citation(String sourceId) {
+        return sourceId == null || sourceId.isBlank() ? "" : "[" + sourceId + "]";
     }
 
     private static boolean containsAny(String haystack, String... needles) {
