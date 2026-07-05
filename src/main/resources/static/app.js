@@ -68,7 +68,11 @@ const els = {
   refresh: document.querySelector("#refresh-button"),
   health: document.querySelector("#system-status"),
   routing: document.querySelector("#routing-mode"),
+  configured: document.querySelector("#configured-count"),
+  routable: document.querySelector("#routable-count"),
   available: document.querySelector("#available-count"),
+  unusable: document.querySelector("#unusable-count"),
+  healthDetail: document.querySelector("#health-detail"),
   research: document.querySelector("#research-mode"),
   toast: document.querySelector("#toast-region"),
   adminForm: document.querySelector("#admin-auth-form"),
@@ -388,7 +392,12 @@ async function loadHealth() {
     const mode = health.providerMode ? humanize(health.providerMode) : null;
     const localMode = health.localExecutionMode ? humanize(health.localExecutionMode) : null;
     els.routing.textContent = `${health.routingEnabled ? "Enabled" : "Classic"}${mode ? ` / ${mode}` : ""}${localMode ? ` / ${localMode}` : ""}`;
-    els.available.textContent = Array.isArray(health.availableProviders) ? health.availableProviders.length : "--";
+    const summary = health.providerHealthSummary || {};
+    els.configured.textContent = healthCount(summary.configured, health.configuredProviders);
+    els.routable.textContent = healthCount(summary.routable, health.routableProviders);
+    els.available.textContent = healthCount(summary.usable, health.usableProviders || health.availableProviders);
+    els.unusable.textContent = healthCount(summary.unusable, health.unusableProviders);
+    els.healthDetail.innerHTML = healthDetail(health);
     const researchMode = health.research?.mode ? humanize(health.research.mode) : null;
     els.research.textContent = health.research?.externalAllowed
       ? `External${researchMode ? ` / ${researchMode}` : ""}`
@@ -400,9 +409,36 @@ async function loadHealth() {
   } catch (error) {
     els.health.innerHTML = `<span class="status-dot down"></span><span>Offline</span>`;
     els.routing.textContent = "--";
+    els.configured.textContent = "--";
+    els.routable.textContent = "--";
     els.available.textContent = "--";
+    els.unusable.textContent = "--";
+    els.healthDetail.innerHTML = "";
     els.research.textContent = "--";
   }
+}
+
+function healthCount(summaryValue, collection) {
+  if (Number.isFinite(Number(summaryValue))) return String(summaryValue);
+  return Array.isArray(collection) ? String(collection.length) : "--";
+}
+
+function healthDetail(health) {
+  const lines = [];
+  if (health.degradedReason) {
+    lines.push(`<p>${escapeHtml(health.degradedReason)}</p>`);
+  }
+  const unusable = Array.isArray(health.unusableProviders) ? health.unusableProviders : [];
+  if (unusable.length) {
+    const rows = unusable.slice(0, 4).map((provider) => {
+      const name = provider.provider || provider.displayName || "provider";
+      const reason = provider.reason || provider.failureReason || "UNKNOWN";
+      return `<li><strong>${escapeHtml(name)}</strong><span>${escapeHtml(humanize(reason))}</span></li>`;
+    }).join("");
+    const more = unusable.length > 4 ? `<li><strong>+${unusable.length - 4} more</strong><span>See provider status</span></li>` : "";
+    lines.push(`<ul>${rows}${more}</ul>`);
+  }
+  return lines.join("");
 }
 
 async function loadProviders() {

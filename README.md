@@ -261,6 +261,15 @@ Public:
 - `POST /api/v1/reason/runs`
 - `GET /api/v1/reason/runs/{id}/events`
 
+`/api/v1/health` separates provider state into explicit lists:
+
+- `configuredProviders`: providers known to the runtime and enabled or registered for diagnostics.
+- `routableProviders`: configured providers that routing may select under the current provider mode and role policy.
+- `usableProviders`: routable providers that are currently callable according to safe status metadata.
+- `unusableProviders`: configured providers blocked by runtime/config/status reasons such as `OLLAMA_NOT_RUNNING`, `MODEL_NOT_INSTALLED`, `API_KEY_MISSING`, or `CIRCUIT_OPEN`.
+
+`availableProviders` is kept as a backward-compatible alias for `usableProviders`.
+
 ## Validation
 
 Standard deterministic checks:

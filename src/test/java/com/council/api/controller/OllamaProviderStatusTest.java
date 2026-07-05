@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -36,6 +37,7 @@ import static org.mockito.Mockito.mock;
 class OllamaProviderStatusTest {
 
     private HttpServer server;
+    private AtomicInteger chatRequests = new AtomicInteger();
 
     @AfterEach
     void stopServer() {
@@ -98,9 +100,21 @@ class OllamaProviderStatusTest {
 
         Map<String, Object> health = controller.health().getBody();
         assertEquals("local_only", health.get("providerMode"));
+        assertProviders(health, "configuredProviders", "ollama-qwen-coder", "ollama-deepseek");
+        assertProviders(health, "routableProviders", "ollama-qwen-coder", "ollama-deepseek");
+        assertEquals(List.of("ollama-qwen-coder"), health.get("usableProviders"));
+        assertEquals(health.get("usableProviders"), health.get("availableProviders"));
+        assertUnusableProvider(health, "ollama-deepseek", "MODEL_NOT_INSTALLED");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) health.get("providerHealthSummary");
+        assertEquals(2, summary.get("configured"));
+        assertEquals(2, summary.get("routable"));
+        assertEquals(1, summary.get("usable"));
+        assertEquals(1, summary.get("unusable"));
         @SuppressWarnings("unchecked")
         Map<String, Object> healthOllama = (Map<String, Object>) health.get("ollama");
         assertTrue(healthOllama.containsKey("ollama-qwen-coder"));
+        assertEquals(0, chatRequests.get(), "health must not call Ollama /api/chat");
         String payload = mapper.writeValueAsString(statuses);
         assertFalse(payload.contains("apiKey"));
     }
@@ -115,11 +129,20 @@ class OllamaProviderStatusTest {
     }
 
     private String startTagsServer(String response) throws IOException {
+        chatRequests = new AtomicInteger();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/tags", exchange -> {
             byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.createContext("/api/chat", exchange -> {
+            chatRequests.incrementAndGet();
+            byte[] bytes = "{\"error\":\"generation should not run during health\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(500, bytes.length);
             exchange.getResponseBody().write(bytes);
             exchange.close();
         });
@@ -140,7 +163,15 @@ class OllamaProviderStatusTest {
 
         Map<String, Object> health = controller.health().getBody();
         assertEquals("DEGRADED", health.get("status"));
-        assertNotNull(health.get("degradedReason"), "degradedReason should be present");
+        assertEquals("Provider mode is local_only but no local providers are currently usable.",
+                health.get("degradedReason"));
+        assertProviders(health, "configuredProviders", "ollama-qwen", "ollama-deepseek");
+        assertProviders(health, "routableProviders", "ollama-qwen", "ollama-deepseek");
+        assertEquals(List.of(), health.get("usableProviders"));
+        assertEquals(List.of(), health.get("availableProviders"));
+        assertUnusableProvider(health, "ollama-qwen", "MODEL_NOT_INSTALLED");
+        assertUnusableProvider(health, "ollama-deepseek", "MODEL_NOT_INSTALLED");
+        assertEquals(0, chatRequests.get(), "health must not call Ollama /api/chat");
     }
 
     @Test
@@ -153,7 +184,13 @@ class OllamaProviderStatusTest {
 
         Map<String, Object> health = controller.health().getBody();
         assertEquals("DEGRADED", health.get("status"));
-        assertNotNull(health.get("degradedReason"), "degradedReason should be present");
+        assertEquals("Provider mode is local_only but no local providers are currently usable.",
+                health.get("degradedReason"));
+        assertEquals(List.of("ollama-qwen"), health.get("configuredProviders"));
+        assertEquals(List.of("ollama-qwen"), health.get("routableProviders"));
+        assertEquals(List.of(), health.get("usableProviders"));
+        assertEquals(List.of(), health.get("availableProviders"));
+        assertUnusableProvider(health, "ollama-qwen", "OLLAMA_NOT_RUNNING");
     }
 
     @Test
@@ -165,7 +202,12 @@ class OllamaProviderStatusTest {
 
         Map<String, Object> health = controller.health().getBody();
         assertEquals("DEGRADED", health.get("status"));
-        assertNotNull(health.get("degradedReason"), "degradedReason should be present");
+        assertEquals("Provider mode is local_only but no local providers are currently usable.",
+                health.get("degradedReason"));
+        assertEquals(List.of(), health.get("configuredProviders"));
+        assertEquals(List.of(), health.get("routableProviders"));
+        assertEquals(List.of(), health.get("usableProviders"));
+        assertEquals(List.of(), health.get("availableProviders"));
     }
 
     @Test
@@ -180,10 +222,29 @@ class OllamaProviderStatusTest {
         Map<String, Object> health = controller.health().getBody();
         assertEquals("UP", health.get("status"));
         assertNull(health.get("degradedReason"), "degradedReason should be absent");
+        assertEquals(List.of("ollama-qwen"), health.get("usableProviders"));
+        assertEquals(health.get("usableProviders"), health.get("availableProviders"));
+        assertUnusableProvider(health, "ollama-deepseek", "MODEL_NOT_INSTALLED");
         assertEquals("sequential", health.get("localExecutionMode"));
         Map<String, Object> research = (Map<String, Object>) health.get("research");
         assertEquals("prompt_only", research.get("mode"));
         assertEquals(false, research.get("externalAllowed"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private void assertUnusableProvider(Map<String, Object> health, String provider, String reason) {
+        List<Map<String, Object>> unusable = (List<Map<String, Object>>) health.get("unusableProviders");
+        Map<String, Object> match = unusable.stream()
+                .filter(entry -> provider.equals(entry.get("provider")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Expected unusable provider " + provider));
+        assertEquals(reason, match.get("reason"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private void assertProviders(Map<String, Object> health, String field, String... providers) {
+        assertEquals(new java.util.HashSet<>(List.of(providers)),
+                new java.util.HashSet<>((List<String>) health.get(field)));
     }
 
     // ── Shared builder ─────────────────────────────────────────────

@@ -14,6 +14,7 @@ import com.council.provider.ProviderStatusAware;
 import com.council.provider.ProviderStatusDetails;
 import com.council.provider.routing.ProviderConcurrencyLimiter;
 import com.council.provider.routing.ProviderDescriptor;
+import com.council.provider.routing.ProviderRole;
 import com.council.resilience.ProviderCircuitBreaker;
 import com.council.resilience.ProviderCooldownState;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -169,29 +170,24 @@ public class HealthController {
 
     @GetMapping("/health")
     public ResponseEntity<Map<String, Object>> health() {
-        List<LlmAdapter> available = registry.getAvailableDraftProviders();
-        Map<String, Object> ollamaStatus = ollamaAvailability();
+        ProviderHealthSnapshot providerHealth = providerHealthSnapshot();
+        Map<String, Object> ollamaStatus = ollamaAvailability(providerHealth);
 
-        String status = available.isEmpty() ? "DEGRADED" : "UP";
+        String status = providerHealth.usableProviders().isEmpty() ? "DEGRADED" : "UP";
         String degradedReason = null;
 
         // In LOCAL_ONLY mode, derive degraded health from the Ollama provider
-        // status map — not just from available.isEmpty(). Ollama adapters can
+        // status map - not just from adapter.isEnabled(). Ollama adapters can
         // report enabled=true while their model is missing or server is down.
         if (properties.getProviderMode() == ProviderMode.LOCAL_ONLY) {
-            boolean anyLocalUsable = false;
-            for (Object value : ollamaStatus.values()) {
-                if (value instanceof Map<?, ?> m) {
-                    if (Boolean.TRUE.equals(m.get("available"))) {
-                        anyLocalUsable = true;
-                        break;
-                    }
-                }
-            }
+            boolean anyLocalUsable = providerHealth.usableProviders().stream()
+                    .anyMatch(ProviderMode::isLocalProvider);
             if (!anyLocalUsable) {
                 status = "DEGRADED";
-                degradedReason = "Provider mode is local_only but no ollama provider is currently usable";
+                degradedReason = "Provider mode is local_only but no local providers are currently usable.";
             }
+        } else if (providerHealth.usableProviders().isEmpty()) {
+            degradedReason = "No providers are currently usable.";
         }
 
         Map<String, Object> body = new LinkedHashMap<>();
@@ -199,13 +195,19 @@ public class HealthController {
         if (degradedReason != null) {
             body.put("degradedReason", degradedReason);
         }
-        body.put("availableProviders", available.stream().map(LlmAdapter::providerName).toList());
+        body.put("configuredProviders", providerHealth.configuredProviders());
+        body.put("routableProviders", providerHealth.routableProviders());
+        body.put("usableProviders", providerHealth.usableProviders());
+        body.put("unusableProviders", providerHealth.unusableProviders());
+        body.put("providerHealthSummary", providerHealth.summary());
+        // Backward-compatible alias. From this release, "available" means usable right now.
+        body.put("availableProviders", providerHealth.usableProviders());
         body.put("providerMode", properties.getProviderMode().configValue());
         body.put("localExecutionMode", new LocalProviderExecutionPolicy(properties.getOrchestrator())
                 .decide(properties.getProviderMode()).modeValue());
         body.put("routingEnabled", registry.isRoutingEnabled());
         body.put("research", researchAvailability());
-        body.put("blackbox", blackboxAvailability());
+        body.put("blackbox", blackboxAvailability(providerHealth));
         body.put("ollama", ollamaStatus);
 
         Map<String, Object> cooldowns = new LinkedHashMap<>();
@@ -222,20 +224,142 @@ public class HealthController {
         return ResponseEntity.ok(body);
     }
 
-    private Map<String, Object> blackboxAvailability() {
+    private ProviderHealthSnapshot providerHealthSnapshot() {
+        Map<String, LlmAdapter> adapters = registry.getAllAdapters();
+        Map<String, ProviderDescriptor> descriptorMap = registry.isRoutingEnabled()
+                ? registry.buildDescriptors().stream()
+                    .collect(Collectors.toMap(ProviderDescriptor::name, Function.identity()))
+                : Map.of();
+        List<ProviderHealthEntry> entries = adapters.entrySet().stream()
+                .map(entry -> providerHealthEntry(entry.getKey(), entry.getValue(), descriptorMap.get(entry.getKey())))
+                .toList();
+
+        List<String> configured = entries.stream()
+                .filter(ProviderHealthEntry::configured)
+                .map(ProviderHealthEntry::provider)
+                .toList();
+        List<String> routable = entries.stream()
+                .filter(ProviderHealthEntry::routable)
+                .map(ProviderHealthEntry::provider)
+                .toList();
+        List<String> usable = entries.stream()
+                .filter(ProviderHealthEntry::usable)
+                .map(ProviderHealthEntry::provider)
+                .toList();
+        List<Map<String, Object>> unusable = entries.stream()
+                .filter(entry -> entry.configured() && entry.inCurrentMode() && !entry.usable())
+                .map(this::unusableProvider)
+                .toList();
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("configured", configured.size());
+        summary.put("routable", routable.size());
+        summary.put("usable", usable.size());
+        summary.put("unusable", unusable.size());
+
+        return new ProviderHealthSnapshot(entries, configured, routable, usable, unusable, summary);
+    }
+
+    private ProviderHealthEntry providerHealthEntry(String providerId,
+                                                    LlmAdapter adapter,
+                                                    ProviderDescriptor descriptor) {
+        ProviderStatusDetails details = providerStatusDetails(adapter, false);
+        boolean configured = configuredForHealth(adapter, details);
+        boolean inCurrentMode = registry.isAllowedInCurrentMode(providerId);
+        ProviderCooldownState cooldown = circuitBreaker.getState(providerId);
+        boolean hasDraftRole = descriptor == null || descriptor.hasRole(ProviderRole.DRAFT);
+        boolean routeEligible = configured && inCurrentMode && hasDraftRole;
+        boolean descriptorRoutable = descriptor == null
+                ? adapter.isEnabled()
+                : descriptor.isAvailableForRouting();
+        boolean routable = routeEligible && descriptorRoutable;
+        boolean usable = routeEligible && !cooldown.isInCooldown() && providerUsable(adapter, details);
+        String reason = usable ? null : unusableReason(adapter, details, descriptor, inCurrentMode, cooldown);
+        return new ProviderHealthEntry(providerId, adapter, descriptor, details, configured,
+                inCurrentMode, routable, usable, reason);
+    }
+
+    private boolean configuredForHealth(LlmAdapter adapter, ProviderStatusDetails details) {
+        if (details != null) {
+            return details.enabled() || details.configured();
+        }
+        return adapter.isEnabled();
+    }
+
+    private boolean providerUsable(LlmAdapter adapter, ProviderStatusDetails details) {
+        if (details != null) {
+            return details.enabled() && details.available();
+        }
+        return adapter.isEnabled();
+    }
+
+    private String unusableReason(LlmAdapter adapter,
+                                  ProviderStatusDetails details,
+                                  ProviderDescriptor descriptor,
+                                  boolean inCurrentMode,
+                                  ProviderCooldownState cooldown) {
+        if (!inCurrentMode) {
+            return "CONFIG_INVALID";
+        }
+        if (cooldown != null && cooldown.isInCooldown()) {
+            return "CIRCUIT_OPEN";
+        }
+        if (details != null) {
+            if (details.failureReason() != null && !details.failureReason().isBlank()) {
+                return details.failureReason();
+            }
+            if (Boolean.FALSE.equals(details.modelInstalled())) {
+                return "MODEL_NOT_INSTALLED";
+            }
+            if (!details.configured() && details.enabled()) {
+                return "API_KEY_MISSING";
+            }
+            if (!details.enabled()) {
+                return "CONFIG_INVALID";
+            }
+            if (!details.available()) {
+                return "UNKNOWN";
+            }
+        }
+        if (descriptor != null && !descriptor.isAvailableForRouting()) {
+            return descriptor.inCooldown() ? "CIRCUIT_OPEN" : "CONFIG_INVALID";
+        }
+        if (!adapter.isEnabled()) {
+            return "CONFIG_INVALID";
+        }
+        return "UNKNOWN";
+    }
+
+    private Map<String, Object> unusableProvider(ProviderHealthEntry entry) {
+        Map<String, Object> provider = new LinkedHashMap<>();
+        provider.put("provider", entry.provider());
+        provider.put("model", entry.adapter().modelName());
+        provider.put("reason", entry.unusableReason() == null ? "UNKNOWN" : entry.unusableReason());
+        provider.put("routable", entry.routable());
+        if (entry.details() != null) {
+            provider.put("displayName", entry.details().displayName());
+            provider.put("providerType", entry.details().providerType());
+            provider.put("failureReason", entry.details().failureReason());
+            provider.put("modelInstalled", entry.details().modelInstalled());
+            provider.put("remediation", entry.details().remediation());
+        }
+        return provider;
+    }
+
+    private Map<String, Object> blackboxAvailability(ProviderHealthSnapshot snapshot) {
         Map<String, Object> providers = new LinkedHashMap<>();
-        registry.getAllAdapters().forEach((providerId, adapter) -> {
-            if (!(adapter instanceof ProviderStatusAware statusAware)
-                    || !providerId.startsWith("blackbox-")) {
+        snapshot.entries().forEach(entry -> {
+            String providerId = entry.provider();
+            ProviderStatusDetails details = entry.details();
+            if (details == null || !providerId.startsWith("blackbox-")) {
                 return;
             }
-            ProviderStatusDetails details = statusAware.providerStatusDetails();
             Map<String, Object> provider = new LinkedHashMap<>();
             provider.put("displayName", details.displayName());
             provider.put("configured", details.configured());
             provider.put("enabled", details.enabled());
             provider.put("available", details.available());
-            provider.put("model", adapter.modelName());
+            provider.put("model", entry.adapter().modelName());
             provider.put("baseUrl", details.baseUrl());
             provider.put("failureReason", details.failureReason());
             provider.put("timeoutMsConfigured", details.timeoutMsConfigured());
@@ -251,21 +375,21 @@ public class HealthController {
         return providers;
     }
 
-    private Map<String, Object> ollamaAvailability() {
+    private Map<String, Object> ollamaAvailability(ProviderHealthSnapshot snapshot) {
         Map<String, Object> providers = new LinkedHashMap<>();
-        registry.getAllAdapters().forEach((providerId, adapter) -> {
-            if (!(adapter instanceof ProviderStatusAware statusAware)
-                    || !providerId.startsWith("ollama-")) {
+        snapshot.entries().forEach(entry -> {
+            String providerId = entry.provider();
+            ProviderStatusDetails details = entry.details();
+            if (details == null || !providerId.startsWith("ollama-")) {
                 return;
             }
-            ProviderStatusDetails details = statusAware.providerStatusDetails();
             Map<String, Object> provider = new LinkedHashMap<>();
             provider.put("displayName", details.displayName());
             provider.put("providerType", details.providerType());
             provider.put("configured", details.configured());
             provider.put("enabled", details.enabled());
             provider.put("available", details.available());
-            provider.put("model", adapter.modelName());
+            provider.put("model", entry.adapter().modelName());
             provider.put("baseUrl", details.baseUrl());
             provider.put("modelInstalled", details.modelInstalled());
             provider.put("failureReason", details.failureReason());
@@ -366,5 +490,24 @@ public class HealthController {
     private static String formatInstant(Instant instant) {
         if (instant == null || Instant.EPOCH.equals(instant)) return null;
         return instant.toString();
+    }
+
+    private record ProviderHealthEntry(String provider,
+                                       LlmAdapter adapter,
+                                       ProviderDescriptor descriptor,
+                                       ProviderStatusDetails details,
+                                       boolean configured,
+                                       boolean inCurrentMode,
+                                       boolean routable,
+                                       boolean usable,
+                                       String unusableReason) {
+    }
+
+    private record ProviderHealthSnapshot(List<ProviderHealthEntry> entries,
+                                          List<String> configuredProviders,
+                                          List<String> routableProviders,
+                                          List<String> usableProviders,
+                                          List<Map<String, Object>> unusableProviders,
+                                          Map<String, Object> summary) {
     }
 }
