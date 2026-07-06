@@ -40,6 +40,58 @@ The `verify` job performs:
 Default CI does not run live provider tests and does not require LLM API keys.
 Forked pull requests receive no repository secrets.
 
+## Deterministic Local Tests
+
+Default Maven tests are isolated from developer `.env` files and local runtime
+settings. The Surefire configuration excludes `spring-dotenv` from the default
+test classpath and pins test-safe Council properties:
+
+- `council.provider-mode=free_first`
+- `council.research.mode=auto`
+- `council.research.external-research-enabled=true`
+- `council.providers.ollama.enabled=false`
+- `council.providers.ollama.preflight.enabled=false`
+
+The `test` profile also uses H2, disables live provider configs, and keeps
+Tavily/API-key usage mocked or unavailable unless a test explicitly overrides
+it. Normal `mvn test` and `mvn verify` do not require Ollama models or paid
+provider credentials.
+
+Host Maven:
+
+```bash
+mvn test
+mvn verify
+```
+
+Windows PowerShell Docker Maven:
+
+```powershell
+docker run --rm `
+  -e COUNCIL_PROVIDER_MODE=free_first `
+  -e COUNCIL_RESEARCH_MODE=auto `
+  -e COUNCIL_EXTERNAL_RESEARCH_ENABLED=true `
+  -v "${PWD}:/workspace" `
+  -v "${env:USERPROFILE}\.m2:/root/.m2" `
+  -w /workspace `
+  maven:3.9.9-eclipse-temurin-21 `
+  mvn test
+```
+
+Bash Docker Maven:
+
+```bash
+docker run --rm \
+  -e COUNCIL_PROVIDER_MODE=free_first \
+  -e COUNCIL_RESEARCH_MODE=auto \
+  -e COUNCIL_EXTERNAL_RESEARCH_ENABLED=true \
+  -v "${PWD}:/workspace" \
+  -v "${HOME}/.m2:/root/.m2" \
+  -w /workspace \
+  maven:3.9.9-eclipse-temurin-21 \
+  mvn test
+```
+
 ## Coverage Gates
 
 JaCoCo is bound to `verify` and generates XML/HTML reports under
