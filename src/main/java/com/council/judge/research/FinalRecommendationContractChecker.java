@@ -9,12 +9,12 @@ import java.util.regex.Pattern;
  */
 public final class FinalRecommendationContractChecker {
 
-    private static final Pattern EIGHT_TO_TWELVE = Pattern.compile(
-            "(?i)8\\s*(?:-|\\u2013|\\u2014|\\u00E2\\u20AC\\u201C|"
+    private static final Pattern SENTENCE_RANGE = Pattern.compile(
+            "(?i)(\\d+)\\s*(?:-|\\p{Pd}|\\u00E2\\u20AC\\u201C|"
                     + "\\u00C3\\u00A2\\u00E2\\u201A\\u00AC\\u00E2\\u20AC\\u0153|to|through)"
-                    + "\\s*12\\s+sentences?");
+                    + "\\s*(\\d+)\\s+sentences?");
     private static final Pattern FINAL_HEADING = Pattern.compile(
-            "(?im)^\\s*(?:#{1,6}\\s*)?(?:J\\s*[.)\\-:]\\s*)?"
+            "(?im)^\\s*(?:#{1,6}\\s*)?(?:[A-Z]\\s*[.)\\-:]\\s*)?"
                     + "(?:\\*\\*)?(?:final\\s+(?:user[- ]facing\\s+)?recommendation|"
                     + "final\\s+user[- ]facing\\s+recommendation)(?:\\*\\*)?\\s*:?\\s*");
     private static final Pattern NEXT_SECTION = Pattern.compile(
@@ -22,17 +22,18 @@ public final class FinalRecommendationContractChecker {
     private static final Pattern FENCED_CODE = Pattern.compile("(?s)```.*?```");
 
     public ContractResult evaluate(String prompt, String answer) {
-        boolean applicable = requiresEightToTwelve(prompt);
+        Matcher contract = SENTENCE_RANGE.matcher(prompt == null ? "" : prompt);
+        boolean applicable = contract.find();
         String section = finalRecommendationSection(answer);
         int count = sentenceCount(section);
-        int min = applicable ? 8 : 0;
-        int max = applicable ? 12 : 0;
+        int min = applicable ? Integer.parseInt(contract.group(1)) : 0;
+        int max = applicable ? Integer.parseInt(contract.group(2)) : 0;
         boolean satisfied = !applicable || (count >= min && count <= max);
         return new ContractResult(applicable, count, min, max, satisfied, preview(section));
     }
 
     public boolean requiresEightToTwelve(String prompt) {
-        return EIGHT_TO_TWELVE.matcher(prompt == null ? "" : prompt).find();
+        return SENTENCE_RANGE.matcher(prompt == null ? "" : prompt).find();
     }
 
     public String finalRecommendationSection(String answer) {

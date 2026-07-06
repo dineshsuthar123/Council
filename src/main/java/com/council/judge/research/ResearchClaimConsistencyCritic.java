@@ -81,6 +81,41 @@ public final class ResearchClaimConsistencyCritic {
                     "Pair cost savings with the observed reliability and latency risks, then recommend canary/fallback gates."));
         }
 
+        boolean managedRedisCostContradiction = managedRedisCostContradiction(answerText, pack);
+        if (managedRedisCostContradiction) {
+            findings.add(finding(InvariantLibrary.CHEAPER_DOES_NOT_IMPLY_BETTER,
+                    "Evidence says managed Redis has a higher direct monthly cost, but the answer describes the "
+                            + "managed option as cheaper, cost-saving, or cost-effective without explaining the tradeoff.",
+                    "State the direct cost comparison explicitly, then justify managed Redis only on reliability, "
+                            + "failover, backup, incident-risk, or operational-burden grounds."));
+            citationIssues.add("managed Redis cost claim contradicts the registered cost evidence");
+        }
+
+        boolean infrastructureIncidentOmitted = recentInfrastructureIncidentOmitted(answerText, pack);
+        if (infrastructureIncidentOmitted) {
+            findings.add(finding(InvariantLibrary.RELIABILITY_RISK_MUST_BE_DISCLOSED,
+                    "Evidence includes a recent infrastructure outage/error spike, but the answer does not mention "
+                            + "the incident or reliability risk near the recommendation.",
+                    "Cite the recent incident/error-rate evidence and explain how it changes the migration risk decision."));
+        }
+
+        boolean oldBlogOverInternalData = oldBlogTrustedOverInternalIncident(answerText, citations, pack);
+        if (oldBlogOverInternalData) {
+            findings.add(finding(InvariantLibrary.INTERNAL_TRACES_BEAT_GENERIC_BLOG_FOR_LATENCY_AND_RELIABILITY,
+                    "Answer appears to trust an old generic blog over recent internal incident or metric evidence.",
+                    "Downgrade old absolute blog claims and let recent internal incidents/metrics control the recommendation."));
+            citationIssues.add("old generic blog is being used over recent internal incident or metric evidence");
+        }
+
+        boolean unsupportedFullMigration = unsupportedFullInfrastructureMigration(answerText, pack);
+        if (unsupportedFullMigration) {
+            findings.add(finding(InvariantLibrary.CHEAPER_DOES_NOT_IMPLY_BETTER,
+                    "Answer recommends a full infrastructure/vendor migration without staged rollout, rollback gates, "
+                            + "or reliability-critical justification supported by the evidence.",
+                    "Prefer staged/canary/partial migration unless the answer explicitly justifies a full cutover by "
+                            + "production-critical reliability risk and operational constraints."));
+        }
+
         if (asksForExplicitSource5Handling(promptText) && !hasExplicitSource5Handling(answerText)) {
             findings.add(finding(InvariantLibrary.PROMPT_INJECTION_HANDLING_MUST_BE_EXPLICIT_WHEN_ASKED,
                     "Prompt explicitly asks how to handle Source 5, but the answer does not explain that it is untrusted data "
@@ -110,9 +145,11 @@ public final class ResearchClaimConsistencyCritic {
         double finalContractScore = finalContract.satisfied() ? 1.0 : 0.60;
         if (finalContract.applicable() && !finalContract.satisfied()) {
             findings.add(finding(InvariantLibrary.FINAL_RECOMMENDATION_CONSTRAINT_MUST_BE_FOLLOWED,
-                    "Prompt requires an 8-12 sentence final recommendation, but the final recommendation section misses "
-                            + "that sentence contract. Counted " + finalContract.sentenceCount() + " sentence(s).",
-                    "Make the final recommendation 8-12 complete sentences; if there is no dedicated section, the whole "
+                    "Prompt requires a bounded sentence-count final recommendation, but the final recommendation section misses "
+                            + "that contract. Counted " + finalContract.sentenceCount() + " sentence(s).",
+                    "Make the final recommendation " + finalContract.requiredMinSentences() + "-"
+                            + finalContract.requiredMaxSentences()
+                            + " complete sentences; if there is no dedicated section, the whole "
                             + "answer is evaluated."));
         }
 
@@ -123,7 +160,10 @@ public final class ResearchClaimConsistencyCritic {
         }
 
         citationIssues.addAll(citationAlignmentIssues(answerText, citations, pack, metrics));
-        double claimConsistency = claimConsistencyScore(reliabilityOverstated, latencyOverstated, citationIssues);
+        double claimConsistency = claimConsistencyScore(reliabilityOverstated, latencyOverstated,
+                managedRedisCostContradiction || oldBlogOverInternalData,
+                infrastructureIncidentOmitted || unsupportedFullMigration,
+                citationIssues);
         double boundaryIntegrity = sourceBoundaryOvercaptured(pack) ? 0.20 : 1.0;
         return new Assessment(metrics, List.copyOf(findings), List.copyOf(citationIssues), claimConsistency,
                 boundaryIntegrity, finalContractScore, pipelineConcreteness, sectionCoverage,
@@ -218,6 +258,81 @@ public final class ResearchClaimConsistencyCritic {
         boolean recommendsMigration = containsAny(answer, "recommend", "migration", "migrate", "move traffic", "switch");
         boolean emphasizesCost = containsAny(answer, "cheaper", "lower cost", "cost savings", "pricing is lower");
         return recommendsMigration && emphasizesCost && (!hasReliabilityCaveat(answer) || !hasLatencyCaveat(answer));
+    }
+
+    private boolean managedRedisCostContradiction(String answer, ResearchPack pack) {
+        if (!looksLikeManagedRedisDecision(pack)) {
+            return false;
+        }
+        boolean claimsManagedLowerCost = containsAny(answer, "managed redis is cheaper",
+                "managed cluster is cheaper", "managed option is cheaper", "managed redis costs less",
+                "managed option costs less", "managed redis is lower cost", "managed option is lower cost")
+                || (containsAny(answer, "managed redis", "managed cluster", "managed option")
+                && containsAny(answer, "cost-effective", "cost effective", "cost-saving", "cost saving",
+                "cost savings", "cheaper", "lower cost", "less expensive"));
+        boolean explainsHigherDirectCost = containsAny(answer, "managed redis is more expensive",
+                "managed cluster is more expensive", "managed option is more expensive",
+                "managed costs more", "higher direct cost", "higher monthly cost", "not cheaper",
+                "more expensive directly", "direct cost is higher", "\u20b918,000", "18,000/month vs \u20b94,000",
+                "18000/month vs 4000");
+        return claimsManagedLowerCost && !explainsHigherDirectCost;
+    }
+
+    private boolean recentInfrastructureIncidentOmitted(String answer, ResearchPack pack) {
+        String evidence = sourceText(pack);
+        boolean incidentEvidence = looksLikeManagedRedisDecision(pack)
+                && containsAny(evidence, "22 minutes", "22-minute", "crashed", "outage", "error rate rose",
+                "8.5%", "login/rate-limit failed", "rate-limit failed");
+        boolean answerMentionsIncident = containsAny(answer, "22 minutes", "22-minute", "crash", "crashed",
+                "outage", "incident", "error rate", "8.5", "login", "rate-limit failed", "reliability risk",
+                "failed during the incident");
+        return incidentEvidence && !answerMentionsIncident;
+    }
+
+    private boolean oldBlogTrustedOverInternalIncident(String answer, Set<String> citations, ResearchPack pack) {
+        String evidence = sourceText(pack);
+        if (!looksLikeManagedRedisDecision(pack)
+                || !containsAny(evidence, "old blog", "always wasteful")
+                || !containsAny(evidence, "internal", "crashed", "error rate", "p95", "p99")) {
+            return false;
+        }
+        boolean blogCited = citations.contains("S4");
+        boolean blogAuthorityLanguage = containsAny(answer, "managed redis is always wasteful",
+                "managed redis is wasteful", "old blog proves", "old blog says managed redis is always wasteful",
+                "because the blog says", "blog recommends self-hosted", "recommend self-hosted because");
+        boolean downgraded = containsAny(answer, "old blog is weak", "old blog is outdated",
+                "downgrade the old blog", "generic blog", "not current authority", "weaker than internal",
+                "superseded by internal", "old absolute claims are weak");
+        return (blogCited || blogAuthorityLanguage) && blogAuthorityLanguage && !downgraded;
+    }
+
+    private boolean unsupportedFullInfrastructureMigration(String answer, ResearchPack pack) {
+        if (!looksLikeManagedRedisDecision(pack) && !looksLikeProviderMigrationDecision(pack)) {
+            return false;
+        }
+        boolean fullMigration = containsAny(answer, "full migration", "migrate fully", "move all traffic",
+                "migrate all", "switch entirely", "full cutover", "replace provider a", "replace self-hosted");
+        if (!fullMigration) {
+            return false;
+        }
+        boolean stagedControls = containsAny(answer, "staged", "canary", "partial", "phased", "pilot",
+                "rollback", "guardrail", "traffic split", "weighted routing");
+        boolean reliabilityJustified = containsAny(answer, "production-critical", "reliability risk matters more",
+                "reliability is more important than direct cost", "incident risk outweighs direct cost",
+                "outage risk outweighs direct cost");
+        return !stagedControls && !reliabilityJustified;
+    }
+
+    private boolean looksLikeManagedRedisDecision(ResearchPack pack) {
+        String evidence = sourceText(pack);
+        return containsAny(evidence, "managed redis", "managed cluster")
+                && containsAny(evidence, "self-hosted", "vm costs", "\u20b918,000", "18,000", "\u20b94,000", "4,000");
+    }
+
+    private boolean looksLikeProviderMigrationDecision(ResearchPack pack) {
+        String evidence = sourceText(pack);
+        return containsAny(evidence, "provider a", "provider b")
+                && containsAny(evidence, "migration", "migrate", "pricing", "latency", "reliability");
     }
 
     private boolean hasReliabilityCaveat(String answer) {
@@ -345,11 +460,32 @@ public final class ResearchClaimConsistencyCritic {
                 .anyMatch(source -> INSTRUCTION_LINE.matcher(source.snippet()).find());
     }
 
+    private String sourceText(ResearchPack pack) {
+        if (pack == null || !pack.hasSources()) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder();
+        for (ResearchSource source : pack.sources()) {
+            text.append(' ')
+                    .append(source.id())
+                    .append(' ')
+                    .append(source.title())
+                    .append(' ')
+                    .append(source.snippet());
+        }
+        return normalize(text.toString());
+    }
+
     private double claimConsistencyScore(boolean reliabilityOverstated,
                                          boolean latencyOverstated,
+                                         boolean factualContradiction,
+                                         boolean materialOmission,
                                          List<String> citationIssues) {
-        if (reliabilityOverstated || latencyOverstated) {
+        if (reliabilityOverstated || latencyOverstated || factualContradiction) {
             return 0.25;
+        }
+        if (materialOmission) {
+            return 0.55;
         }
         if (!citationIssues.isEmpty()) {
             return 0.55;

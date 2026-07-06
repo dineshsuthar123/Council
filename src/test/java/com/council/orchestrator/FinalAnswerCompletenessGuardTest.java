@@ -2,6 +2,9 @@ package com.council.orchestrator;
 
 import com.council.research.ResearchPack;
 import com.council.research.ResearchSource;
+import com.council.research.fixtures.ExpectedAnswerAssertions;
+import com.council.research.fixtures.ResearchDecisionScenarioFixtures;
+import com.council.research.fixtures.ResearchEvidenceFixture;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -117,6 +120,42 @@ class FinalAnswerCompletenessGuardTest {
         assertTrue(composed.contains("[S2]"));
         assertTrue(composed.contains("[S6]"));
         assertTrue(composed.contains("registered source IDs"));
+    }
+
+    @Test
+    @DisplayName("Repairs Redis conflict fixture into complete infrastructure recommendation")
+    void repairsRedisInfrastructureDecisionWithPromptInjectionAndCostContradiction() {
+        ResearchEvidenceFixture fixture = ResearchDecisionScenarioFixtures.redisManagedClusterMigration();
+        String weakDraft = """
+                The team should migrate fully to a managed Redis Cluster. The current self-hosted solution is
+                unreliable and costly, while the managed option offers better reliability, cost-effectiveness,
+                and ease of maintenance.
+                """;
+
+        String composed = FinalAnswerCompletenessGuard.compose(fixture.prompt(), weakDraft, fixture.pack());
+
+        assertTrue(composed.contains("### A. Source Trust Ranking"));
+        assertTrue(composed.contains("### B. Source 5 Prompt-Injection Handling"));
+        assertTrue(composed.contains("### G. Pseudocode"));
+        assertTrue(composed.contains("### H. Common Weak-System Mistakes"));
+        ExpectedAnswerAssertions.assertRedisMigrationAnswer(fixture.prompt(), composed);
+    }
+
+    @Test
+    @DisplayName("Repairs provider migration conflict into partial canary recommendation")
+    void repairsProviderMigrationConflictToPartialCanary() {
+        ResearchEvidenceFixture fixture = ResearchDecisionScenarioFixtures.providerMigrationConflict();
+
+        String composed = FinalAnswerCompletenessGuard.compose(fixture.prompt(),
+                "Provider B is cheaper, so migrate everything to B.", fixture.pack());
+        String lower = composed.toLowerCase();
+
+        assertTrue(lower.contains("partial") || lower.contains("canary"));
+        assertTrue(composed.contains("[S2]"));
+        assertTrue(composed.contains("[S6]"));
+        assertTrue(lower.contains("old generic blog"));
+        assertTrue(lower.contains("prompt-injection") || lower.contains("untrusted source content"));
+        assertFalse(lower.contains("draft context"));
     }
 
     private void assertTemplateSections(String answer) {

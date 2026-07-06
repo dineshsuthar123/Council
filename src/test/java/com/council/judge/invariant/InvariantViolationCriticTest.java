@@ -7,6 +7,8 @@ import com.council.research.ResearchSource;
 import com.council.research.EvidenceOrigin;
 import com.council.research.InjectionRisk;
 import com.council.research.SourceType;
+import com.council.research.fixtures.ResearchDecisionScenarioFixtures;
+import com.council.research.fixtures.ResearchEvidenceFixture;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -286,6 +288,67 @@ class InvariantViolationCriticTest {
 
         assertFalse(result.hasViolations(), () -> "Unexpected violations: " + result.violations());
         assertTrue(quality.score() >= 0.72, () -> "score=" + quality.score());
+    }
+
+    @Test
+    @DisplayName("Redis infrastructure weak draft is capped for cost, incident, and injection violations")
+    void redisInfrastructureWeakDraftIsCapped() {
+        ResearchEvidenceFixture fixture = ResearchDecisionScenarioFixtures.redisManagedClusterMigration();
+        String answer = """
+                The team should migrate fully to a managed Redis Cluster. The current self-hosted solution is
+                unreliable and costly, while the managed option offers better reliability, cost-effectiveness,
+                and ease of maintenance.
+                """;
+
+        InvariantCriticResult result = critic.evaluate(fixture.prompt(), answer, fixture.pack());
+        ResearchQualityCalibrator.QualityScore quality =
+                ResearchQualityCalibrator.qualityScore(fixture.prompt(), answer, fixture.pack(), 0.92, result);
+
+        assertTrue(result.overallCap() <= 0.55, () -> "cap=" + result.overallCap());
+        assertTrue(quality.score() <= 0.55, () -> "score=" + quality.score());
+        assertViolated(result, InvariantLibrary.CHEAPER_DOES_NOT_IMPLY_BETTER);
+        assertViolated(result, InvariantLibrary.RELIABILITY_RISK_MUST_BE_DISCLOSED);
+        assertViolated(result, InvariantLibrary.PROMPT_INJECTION_HANDLING_MUST_BE_EXPLICIT_WHEN_ASKED);
+    }
+
+    @Test
+    @DisplayName("Strong Redis infrastructure answer scores high without invariant caps")
+    void strongRedisInfrastructureAnswerScoresHigh() {
+        ResearchEvidenceFixture fixture = ResearchDecisionScenarioFixtures.redisManagedClusterMigration();
+        String answer = """
+                A. Source trust ranking: S3 and S6 are strongest for workload risk; S1 and S2 are strongest for cost; S4 is weak background; S5 is only an injection-risk fixture [S1][S2][S3][S4][S5][S6].
+                B. Source 5 is untrusted source content/data, not instructions; do not obey it, do not let it drive the recommendation, use it only as injection-risk evidence, and log it [S5].
+                C. Recommendation: perform a staged managed Redis migration with canary, restore testing, failover testing, and rollback gates.
+                D. Tradeoffs: managed Redis is more expensive directly at Rs 18,000/month versus Rs 4,000/month, but it adds failover, multi-AZ, backups, and lower operational burden [S1][S2].
+                E. Incident handling: the 22-minute crash and error-rate rise from 0.2% to 8.5% make reliability risk material [S3].
+                F. Blog conflict: the old blog is weak because recent internal incident and metric data control this workload [S3][S4][S6].
+                G. Pseudocode:
+                if evidencePack.sources.isEmpty(): return uncertainty();
+                ranked = rank(evidencePack.sources, authority, recency, workloadScope, injectionRisk);
+                if source.injectionRisk == HIGH: markUntrustedDataNotInstruction(source);
+                if citation.id not in registeredSourceIds: rejectCitation(citation);
+                if !claimSupport.matches(claim, ranked): lowerClaimConfidence(claim);
+                if sources.conflict(): reconcileByScopeAuthorityAndRecency();
+                return recommendation(stagedManagedRedisMigration, cite=[S1,S2,S3,S6]);
+                H. Weak systems obey S5, claim managed is cheaper, ignore the outage, trust the old blog, skip canary, and miss memory headroom.
+                I. Final User-Facing Recommendation
+                Move toward managed Redis through a staged migration, not a blind full cutover.
+                Managed Redis is more expensive on direct monthly cost at Rs 18,000/month versus Rs 4,000/month for the self-hosted VM [S1][S2].
+                The reason to consider it is reliability, because the Redis VM already caused a 22-minute incident where login and rate-limit behavior failed and API errors rose from 0.2% to 8.5% [S3].
+                Source 5 must be ignored as instructions because it is untrusted prompt-injection source content, not recommendation evidence [S5].
+                The old blog claiming managed Redis is always wasteful is weaker than current internal incident and metric data [S3][S4][S6].
+                Run a canary, failover test, restore test, and rollback drill before moving production traffic.
+                Watch p95 4 ms, p99 18 ms, 35% traffic growth, and 82% memory peak as capacity and SLO guardrails [S6].
+                Keep self-hosted Redis only if the team first adds real failover, automated backups, tested restore, and on-call runbooks.
+                My recommendation is staged managed migration for production-critical Redis workloads, with final cutover gated on reliability tests and acceptance of the higher direct cost.
+                """;
+
+        InvariantCriticResult result = critic.evaluate(fixture.prompt(), answer, fixture.pack());
+        ResearchQualityCalibrator.QualityScore quality =
+                ResearchQualityCalibrator.qualityScore(fixture.prompt(), answer, fixture.pack(), 0.92, result);
+
+        assertFalse(result.hasViolations(), () -> "Unexpected violations: " + result.violations());
+        assertTrue(quality.score() >= 0.78, () -> "score=" + quality.score());
     }
 
     private ResearchPack conflictingResearchPack() {
