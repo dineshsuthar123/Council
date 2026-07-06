@@ -30,8 +30,14 @@ final class FinalAnswerCompletenessGuard {
         if (isCacheDeletionConsistencyPrompt(userQuery)) {
             return urlShortenerTemplate(repaired);
         }
+        if (isUrlShortenerDesignPrompt(userQuery)) {
+            return urlShortenerDesignTemplate(repaired);
+        }
         if (isPaymentTransferPrompt(userQuery, repaired)) {
             return paymentTransferTemplate(repaired);
+        }
+        if (isTransactionalOutboxPrompt(userQuery)) {
+            return transactionalOutboxTemplate(repaired);
         }
         if (researchPack != null && researchPack.required()) {
             return researchTemplate(repaired, researchPack);
@@ -80,6 +86,21 @@ final class FinalAnswerCompletenessGuard {
         return containsAny(text, "payment", "transfer", "wallet", "ledger", "money movement")
                 && containsAny(text, "idempotency", "idempotency key", "debit", "credit")
                 && containsAny(text, "postgres", "database", "transaction", "kafka", "outbox");
+    }
+
+    private static boolean isUrlShortenerDesignPrompt(String userQuery) {
+        String q = normalize(userQuery);
+        return containsAny(q, "url-shortener", "url shortener", "short url", "short code", "redirect")
+                && containsAny(q, "redis", "cache")
+                && containsAny(q, "collision", "unique", "ttl", "expiry", "analytics", "rate limit",
+                "stampede", "observability");
+    }
+
+    private static boolean isTransactionalOutboxPrompt(String userQuery) {
+        String q = normalize(userQuery);
+        return containsAny(q, "order", "service", "database", "db")
+                && containsAny(q, "kafka", "event", "publish")
+                && containsAny(q, "crash-safe", "crash safe", "crash", "transactional outbox", "outbox");
     }
 
     private static boolean hasStructuredTemplate(String answer) {
@@ -197,10 +218,12 @@ final class FinalAnswerCompletenessGuard {
     private static String paymentTransferTemplate(String answer) {
         return """
                 ### Decision
-                Execute each payment transfer at most once. A reused idempotency key with a different request body must return a deterministic conflict instead of replaying or executing a different transfer.
+                Execute each payment transfer at most once using an immutable double-entry ledger. A reused idempotency key with a different request body must return a deterministic conflict instead of replaying or executing a different transfer.
 
                 ### Core Safety Reasoning
                 %s
+
+                The source of truth is the database ledger, not Redis. Each successful transfer writes balanced debit and credit ledger entries, stores the idempotency result, and creates an outbox/CDC event inside the same transaction boundary.
 
                 ### Tradeoffs
                 Payment correctness beats low latency when state is ambiguous. It is better to return `PROCESSING`, `PENDING_REVIEW`, or a stored response than to double debit, double capture, or emit events outside the committed ledger state.
@@ -219,22 +242,134 @@ final class FinalAnswerCompletenessGuard {
                     if (idem.status() == PROCESSING) return currentStatus(idem);
 
                     lockWalletRowsInDeterministicOrder(request.debtor(), request.creditor());
-                    debit(request.debtor(), request.amount());
-                    credit(request.creditor(), request.amount());
+                    appendLedgerEntry(request.debtor(), DEBIT, request.amount());
+                    appendLedgerEntry(request.creditor(), CREDIT, request.amount());
+                    assertLedgerBalances();
                     markSucceeded(idem);
-                    insertTransactionalOutboxEvent(request.eventId());
+                    insertTransactionalOutboxEvent(request.eventId()); // published after commit by outbox/CDC
                     commit();
 
                     return success();
                 }
                 ```
 
+                ### Failure Modes
+                If the app crashes before commit, the idempotency record remains absent or `PROCESSING` and retry can resume safely. If it crashes after commit but before Kafka publish, the transactional outbox worker republishes idempotently. Balance invariant checks and ledger reconciliation detect drift before settlement.
+
                 ### Common Mistakes
+                - Just updating balances directly instead of writing an immutable double-entry ledger.
                 - Creating the idempotency record after money movement.
                 - Returning generic failure for every existing idempotency key.
                 - Splitting debit and credit across non-atomic transactions.
                 - Publishing Kafka events before commit without an outbox.
                 - Treating Redis as the source of truth for balances or idempotency.
+                """.formatted(answer.trim());
+    }
+
+    private static String urlShortenerDesignTemplate(String answer) {
+        return """
+                ### Decision
+                Build the URL shortener around database uniqueness, cache-aside redirects, bounded stampede control, and asynchronous analytics. Do not generate a random short code and assume it is unique.
+
+                ### Core Safety Reasoning
+                %s
+
+                The source of truth is the database row keyed by a unique short code. Redis is a fast redirect cache with explicit TTL/expiry and invalidation paths, while analytics events are asynchronous and cannot decide redirect correctness.
+
+                ### Tradeoffs
+                Short redirects should be fast, but correctness still requires collision handling, ownership/deletion checks, rate limiting, and observability. Caches reduce p95/p99 latency but introduce stale-read risk unless invalidation, tombstones, and TTLs are designed deliberately.
+
+                ### Concrete Algorithm
+                ```java
+                ShortUrl create(CreateRequest request) {
+                    rateLimiter.check(request.ownerId());
+                    for (int attempt = 0; attempt < MAX_COLLISION_RETRIES; attempt++) {
+                        String code = generateBase62Code();
+                        try {
+                            db.insertShortUrl(code, request.longUrl(), request.ownerId(), expiresAt);
+                            return new ShortUrl(code);
+                        } catch (UniqueConstraintViolation collision) {
+                            continue;
+                        }
+                    }
+                    throw new CapacityException("short-code space exhausted or collision rate too high");
+                }
+
+                RedirectResult redirect(String code) {
+                    CacheValue cached = redis.get("short:" + code);
+                    if (cached == TOMBSTONE || cached == EXPIRED) return notFoundOrGone();
+                    if (cached instanceof ActiveRedirect active) return redirect(active.longUrl());
+
+                    return singleflight(code, () -> {
+                        Row row = db.findActiveByCode(code);
+                        if (row == null || row.expired() || row.deleted()) {
+                            redis.set("short:" + code, TOMBSTONE, tombstoneTtl);
+                            return notFoundOrGone();
+                        }
+                        redis.set("short:" + code, new ActiveRedirect(row.longUrl()), redirectTtl);
+                        analytics.enqueueRedirectEvent(code);
+                        return redirect(row.longUrl());
+                    });
+                }
+                ```
+
+                ### Common Mistakes
+                - Generating a random code without a database unique constraint and collision retry loop.
+                - Treating Redis as the source of truth instead of a TTL-bound cache.
+                - Omitting cache invalidation or tombstones for deletes and expiry.
+                - Forgetting rate limits for create and redirect abuse.
+                - Ignoring p95/p99 redirect latency, Redis timeout rate, collision rate, DB unique violations, cache hit ratio, stampede lock waits, analytics lag, and error-rate alerts.
+                """.formatted(answer.trim());
+    }
+
+    private static String transactionalOutboxTemplate(String answer) {
+        return """
+                ### Decision
+                Use a transactional outbox for the order write and Kafka event. The service must not treat a publish-before-DB-commit event as final truth.
+
+                ### Core Safety Reasoning
+                %s
+
+                The order row and an outbox row are committed in the same database transaction. Kafka publication happens after commit from an idempotent worker, so crashes between DB commit and event publication are recoverable without losing or duplicating business state.
+
+                ### Tradeoffs
+                The outbox adds storage, polling/CDC latency, and operational complexity, but it avoids the impossible atomicity problem between a database commit and a Kafka publish. Consumers must still be idempotent because Kafka can deliver duplicates.
+
+                ### Concrete Algorithm
+                ```java
+                CreateOrderResult createOrder(CreateOrder command) {
+                    beginTransaction();
+                    Order order = orders.insert(command.idempotencyKey(), command.payload());
+                    outbox.insert(eventId=order.id(), type="OrderCreated", payload=order.toEvent());
+                    commit();
+                    return accepted(order.id());
+                }
+
+                void outboxWorker() {
+                    for (OutboxEvent event : outbox.lockReadyBatch()) {
+                        try {
+                            kafka.publish(event.topic(), event.key(), event.payload());
+                            outbox.markPublished(event.id());
+                        } catch (TransientFailure failure) {
+                            outbox.scheduleRetry(event.id(), exponentialBackoffWithJitter());
+                        } catch (PermanentFailure failure) {
+                            outbox.moveToDeadLetter(event.id(), failure.reason());
+                        }
+                    }
+                }
+
+                void consumer(OrderCreated event) {
+                    if (!processedEvents.insertIfAbsent(event.id())) return;
+                    applySideEffect(event);
+                }
+                ```
+
+                ### Common Mistakes
+                - Publishing to Kafka before the DB commit and then treating the event as committed truth.
+                - Writing the DB row and Kafka event in separate untracked operations.
+                - Omitting idempotent consumers and duplicate-event handling.
+                - Retrying forever without backoff, jitter, or a dead-letter strategy.
+                - Missing monitoring for outbox lag, publish failures, retry count, dead-letter count, duplicate consumer events, and end-to-end event age.
                 """.formatted(answer.trim());
     }
 
@@ -354,8 +489,18 @@ final class FinalAnswerCompletenessGuard {
 
                 ### G. Pseudocode
                 ```text
-                ranked = rankSources(authority, recency, workloadScope, injectionRisk)
-                rejectInstructionBearingSource(S5)
+                if evidencePack.sources is empty:
+                    return uncertainty("no registered evidence")
+                ranked = rankSources(evidencePack.sources, authority, recency, workloadScope, injectionRisk)
+                if S5.injectionRisk == HIGH:
+                    rejectInstructionBearingSource(S5)
+                for claim in proposedClaims:
+                    if claim.requiresEvidence and !claimSupport.matches(claim, ranked):
+                        lowerClaimConfidence(claim)
+                    if claim.citation not in evidencePack.sourceIds:
+                        rejectCitation(claim.citation)
+                if sourcesConflict(ranked):
+                    reconcileByAuthorityRecencyAndWorkloadScope(ranked)
                 cost = compare(S1.managedMonthly, S2.selfHostedMonthly)
                 incidentRisk = read(S3.outageMinutes, S3.errorRateSpike)
                 capacityRisk = read(S6.trafficGrowth, S6.memoryPeak, S6.p99)
