@@ -140,6 +140,12 @@ class ReasonControllerIntegrationTest {
         mockMvc.perform(get("/api/v1/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").exists())
+                .andExpect(jsonPath("$.configuredProviders").isArray())
+                .andExpect(jsonPath("$.routableProviders").isArray())
+                .andExpect(jsonPath("$.usableProviders").isArray())
+                .andExpect(jsonPath("$.unusableProviders").isArray())
+                .andExpect(jsonPath("$.providerHealthSummary.configured").exists())
+                .andExpect(jsonPath("$.availableProviders").isArray())
                 .andExpect(jsonPath("$.research.enabled").value(true))
                 .andExpect(jsonPath("$.research.available").value(false))
                 .andExpect(jsonPath("$.research.reason").value("TAVILY_API_KEY is not configured"));

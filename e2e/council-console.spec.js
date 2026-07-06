@@ -17,7 +17,14 @@ test.beforeEach(async ({ page }) => {
       return json(route, {
         status: "UP",
         routingEnabled: true,
+        providerMode: "free_first",
+        localExecutionMode: "small_cohort",
+        configuredProviders: ["groq", "nvidia", "ollama-qwen-coder"],
+        routableProviders: ["ollama-qwen-coder", "groq", "nvidia"],
+        usableProviders: ["groq", "nvidia"],
         availableProviders: ["groq", "nvidia"],
+        unusableProviders: [],
+        providerHealthSummary: { configured: 3, routable: 3, usable: 2, unusable: 0 },
         research: { enabled: true, available: false, provider: "tavily" }
       });
     }
@@ -112,10 +119,47 @@ test("homepage renders locked operator surfaces and passes critical accessibilit
   await expect(page.getByRole("heading", { name: "Council operator console" })).toBeVisible();
   await expect(page.getByText("Admin access required").first()).toBeVisible();
   await expect(page.locator("#research-mode")).toHaveText("No key");
+  await expect(page.locator("#configured-count")).toHaveText("3");
+  await expect(page.locator("#routable-count")).toHaveText("3");
+  await expect(page.locator("#available-count")).toHaveText("2");
+  await expect(page.locator("#unusable-count")).toHaveText("0");
 
   const results = await new AxeBuilder({ page }).analyze();
   const serious = results.violations.filter((violation) => ["critical", "serious"].includes(violation.impact));
   expect(serious).toEqual([]);
+});
+
+test("degraded local_only health renders counts and unusable provider reasons", async ({ page }) => {
+  await page.route("**/api/v1/health", async (route) => json(route, {
+    status: "DEGRADED",
+    degradedReason: "Provider mode is local_only but no local providers are currently usable.",
+    routingEnabled: true,
+    providerMode: "local_only",
+    localExecutionMode: "sequential",
+    configuredProviders: ["ollama-qwen-coder", "ollama-deepseek", "ollama-llama", "ollama-gemma"],
+    routableProviders: ["ollama-qwen-coder", "ollama-deepseek", "ollama-llama", "ollama-gemma"],
+    usableProviders: [],
+    availableProviders: [],
+    unusableProviders: [
+      { provider: "ollama-qwen-coder", reason: "OLLAMA_NOT_RUNNING", providerType: "LOCAL" },
+      { provider: "ollama-deepseek", reason: "MODEL_NOT_INSTALLED", providerType: "LOCAL" }
+    ],
+    providerHealthSummary: { configured: 4, routable: 4, usable: 0, unusable: 2 },
+    research: { enabled: true, available: true, mode: "prompt_only", externalAllowed: false, provider: "tavily" }
+  }));
+
+  await page.goto("/");
+
+  await expect(page.locator("#system-status")).toContainText("DEGRADED");
+  await expect(page.locator("#configured-count")).toHaveText("4");
+  await expect(page.locator("#routable-count")).toHaveText("4");
+  await expect(page.locator("#available-count")).toHaveText("0");
+  await expect(page.locator("#unusable-count")).toHaveText("2");
+  await expect(page.getByText("Provider mode is local_only but no local providers are currently usable.")).toBeVisible();
+  await expect(page.getByText("ollama-qwen-coder")).toBeVisible();
+  await expect(page.getByText("Ollama Not Running")).toBeVisible();
+  await expect(page.getByText("ollama-deepseek")).toBeVisible();
+  await expect(page.getByText("Model Not Installed")).toBeVisible();
 });
 
 test("prompt submission renders structured answer, score cards, code, and source warning", async ({ page }) => {

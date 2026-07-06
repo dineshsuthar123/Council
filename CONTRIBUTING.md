@@ -26,8 +26,12 @@ Important top-level files:
 - `Dockerfile`: multi-stage Java 21 container build.
 - `.env.example`: local environment template.
 - `.github/workflows/ci.yml`: CI pipeline for syntax check, `mvn verify`, Docker build validation, artifacts, dependency review, and dependency-check.
+- `docs/README.md`: documentation index.
+- `docs/API.md`: REST API reference.
+- `docs/ARCHITECTURE.md`: system architecture overview.
 - `docs/CI.md`: CI and supply-chain expectations.
 - `docs/RUNTIME.md`: routing, provider modes, budgets, Ollama, and Blackbox runtime notes.
+- `docs/EVALUATOR.md`: deterministic scoring, invariants, and mutation harness notes.
 - `docs/TRACE_OPERATIONS.md`: trace redaction, retention, and export operations.
 - `e2e/council-console.spec.js`: Playwright smoke and accessibility checks with mocked API responses.
 
@@ -197,10 +201,36 @@ If Maven is not installed locally, the README documents this Java 21 Docker path
 docker run --rm -v "${PWD}:/workspace" -v "${env:USERPROFILE}\.m2:/root/.m2" -w /workspace maven:3.9.9-eclipse-temurin-21 mvn test
 ```
 
-When your local `.env` uses `COUNCIL_PROVIDER_MODE=local_only`, prefer the
-README's CI-safe Docker Maven variant with explicit `COUNCIL_PROVIDER_MODE`,
-`COUNCIL_RESEARCH_MODE`, and `COUNCIL_EXTERNAL_RESEARCH_ENABLED` overrides. That
-keeps contributor tests aligned with default CI while live provider tests stay
+For a Docker Maven run that mirrors the deterministic CI posture in Windows PowerShell:
+
+```powershell
+docker run --rm `
+  -e COUNCIL_PROVIDER_MODE=free_first `
+  -e COUNCIL_RESEARCH_MODE=auto `
+  -e COUNCIL_EXTERNAL_RESEARCH_ENABLED=true `
+  -v "${PWD}:/workspace" `
+  -v "${env:USERPROFILE}\.m2:/root/.m2" `
+  -w /workspace `
+  maven:3.9.9-eclipse-temurin-21 `
+  mvn test
+```
+
+The same command for bash:
+
+```bash
+docker run --rm \
+  -e COUNCIL_PROVIDER_MODE=free_first \
+  -e COUNCIL_RESEARCH_MODE=auto \
+  -e COUNCIL_EXTERNAL_RESEARCH_ENABLED=true \
+  -v "${PWD}:/workspace" \
+  -v "${HOME}/.m2:/root/.m2" \
+  -w /workspace \
+  maven:3.9.9-eclipse-temurin-21 \
+  mvn test
+```
+
+These overrides keep contributor tests aligned with default CI even when your
+local `.env` uses `COUNCIL_PROVIDER_MODE=local_only`. Live provider tests remain
 behind their explicit system-property gates.
 
 ## Running Tests Without Ollama
@@ -216,6 +246,8 @@ mvn verify
 
 Why this works:
 
+- Maven Surefire excludes `spring-dotenv` from the default test classpath and pins test-safe provider/research properties.
+- `src/test/resources/.env.properties` points test-time dotenv loading away from the repository `.env` for IDE-style test runs.
 - `src/test/resources/application-test.yml` uses H2 and disables live providers.
 - Ollama adapter tests use an in-process fake HTTP server instead of a real Ollama daemon.
 - Provider tests use mocks, fake adapters, fake HTTP responses, or test-only configs.

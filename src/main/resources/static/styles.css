@@ -210,6 +210,52 @@ a {
   font-weight: 800;
 }
 
+.health-detail {
+  margin-top: 12px;
+  color: #d2deef;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.health-detail:empty {
+  display: none;
+}
+
+.health-detail p {
+  margin: 0 0 8px;
+}
+
+.health-detail ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.health-detail li {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.health-detail strong,
+.health-detail span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.health-detail strong {
+  color: #ffffff;
+}
+
+.health-detail span {
+  color: #9fb0c5;
+}
+
 .workspace {
   min-width: 0;
   padding: 28px;
