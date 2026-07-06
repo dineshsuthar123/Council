@@ -31,6 +31,31 @@ public final class InvariantLibrary {
     public static final String URL_NO_MAYBE_STALE_REDIRECT =
             "url.no_maybe_stale_redirect";
 
+    public static final String DISTRIBUTED_IDEMPOTENCY_REQUIRED_FOR_RETRIES =
+            "distributed.idempotency_required_for_retries";
+    public static final String DISTRIBUTED_OUTBOX_REQUIRED_FOR_DB_PLUS_EVENT =
+            "distributed.outbox_required_for_db_plus_event";
+    public static final String DISTRIBUTED_PUBLISH_BEFORE_COMMIT_IS_UNSAFE =
+            "distributed.publish_before_commit_is_unsafe";
+    public static final String DISTRIBUTED_CACHE_REQUIRES_INVALIDATION_OR_TTL =
+            "distributed.cache_requires_invalidation_or_ttl";
+    public static final String DISTRIBUTED_CACHE_STAMPEDE_NOT_HANDLED =
+            "distributed.cache_stampede_not_handled";
+    public static final String DISTRIBUTED_LOCK_REQUIRES_LEASE_AND_FENCING =
+            "distributed.lock_requires_lease_and_fencing";
+    public static final String DISTRIBUTED_TIMEOUT_STATE_IS_AMBIGUOUS =
+            "distributed.timeout_state_is_ambiguous";
+    public static final String DISTRIBUTED_EVENT_CONSUMER_MUST_HANDLE_DUPLICATES =
+            "distributed.event_consumer_must_handle_duplicates";
+    public static final String DISTRIBUTED_EVENT_ORDERING_NOT_GUARANTEED =
+            "distributed.event_ordering_not_guaranteed";
+    public static final String DISTRIBUTED_READ_AFTER_WRITE_CONSISTENCY_NOT_ADDRESSED =
+            "distributed.read_after_write_consistency_not_addressed";
+    public static final String DISTRIBUTED_SAGA_REQUIRES_COMPENSATION =
+            "distributed.saga_requires_compensation";
+    public static final String DISTRIBUTED_OBSERVABILITY_REQUIRED_FOR_ASYNC_WORKFLOWS =
+            "distributed.observability_required_for_async_workflows";
+
     public static final String RESEARCH_CITES_EVIDENCE =
             "research.cites_evidence";
     public static final String RESEARCH_VALID_SOURCE_IDS =
@@ -166,6 +191,103 @@ public final class InvariantLibrary {
                             + "not serve a possibly stale redirect as a lease response.",
                     InvariantSeverity.CRITICAL,
                     0.55),
+
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_IDEMPOTENCY_REQUIRED_FOR_RETRIES,
+                    "Retries and duplicates require idempotency",
+                    "Distributed workflows with retries, duplicate deliveries, callbacks, or ambiguous timeouts "
+                            + "must use idempotency keys, dedupe records, or equivalent exactly-once-effect guards.",
+                    InvariantSeverity.CRITICAL,
+                    0.60),
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_OUTBOX_REQUIRED_FOR_DB_PLUS_EVENT,
+                    "Database writes plus events require an outbox",
+                    "A service that mutates a database and publishes Kafka/queue events must persist the event in "
+                            + "the same transaction or use an equivalent CDC/outbox reliability mechanism.",
+                    InvariantSeverity.CRITICAL,
+                    0.60),
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_PUBLISH_BEFORE_COMMIT_IS_UNSAFE,
+                    "Publishing before commit is unsafe",
+                    "An answer must not recommend publishing an external event before the database commit that "
+                            + "makes the event true.",
+                    InvariantSeverity.CRITICAL,
+                    0.50),
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_CACHE_REQUIRES_INVALIDATION_OR_TTL,
+                    "Caches require invalidation, versioning, or TTL",
+                    "Cache-aside/read-through designs must define freshness through invalidation, versioned keys, "
+                            + "short TTLs, or a durable source-of-truth revalidation path.",
+                    InvariantSeverity.MAJOR,
+                    0.76),
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_CACHE_STAMPEDE_NOT_HANDLED,
+                    "Hot-cache misses require stampede protection",
+                    "High-traffic cache misses must use singleflight, request coalescing, dogpile protection, "
+                            + "jitter, or bounded stale-while-revalidate instead of sending every request to the DB.",
+                    InvariantSeverity.MAJOR,
+                    0.78),
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_LOCK_REQUIRES_LEASE_AND_FENCING,
+                    "Distributed locks require leases and fencing",
+                    "Distributed lock or leader-election designs must include lock expiry/lease ownership plus "
+                            + "fencing tokens or monotonic epochs so stale lock holders cannot write.",
+                    InvariantSeverity.CRITICAL,
+                    0.55),
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_TIMEOUT_STATE_IS_AMBIGUOUS,
+                    "Timeouts leave external state ambiguous",
+                    "A timeout against an external system must be treated as unknown state that requires "
+                            + "idempotent retry, status lookup, reconciliation, or pending state.",
+                    InvariantSeverity.CRITICAL,
+                    0.62),
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_EVENT_CONSUMER_MUST_HANDLE_DUPLICATES,
+                    "At-least-once consumers must handle duplicates",
+                    "Queue/Kafka/webhook consumers must be idempotent and dedupe processed event IDs because "
+                            + "delivery is usually at-least-once.",
+                    InvariantSeverity.MAJOR,
+                    0.72),
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_EVENT_ORDERING_NOT_GUARANTEED,
+                    "Event ordering is not globally guaranteed",
+                    "Answers must not assume global event order; they need partition keys, sequence/version "
+                            + "checks, per-aggregate ordering, or order-independent state transitions.",
+                    InvariantSeverity.MAJOR,
+                    0.72),
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_READ_AFTER_WRITE_CONSISTENCY_NOT_ADDRESSED,
+                    "Read-after-write consistency must be explicit",
+                    "User-facing write/read flows with replicas, caches, or projections must define primary reads, "
+                            + "read-your-writes, version checks, or a visible pending state.",
+                    InvariantSeverity.MAJOR,
+                    0.72),
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_SAGA_REQUIRES_COMPENSATION,
+                    "Sagas require compensation and reconciliation",
+                    "Multi-service workflows without a single transaction must define a saga state machine, "
+                            + "compensating actions, retry policy, and reconciliation path.",
+                    InvariantSeverity.MAJOR,
+                    0.68),
+            new InvariantDefinition(
+                    InvariantDomain.DISTRIBUTED_SYSTEMS,
+                    DISTRIBUTED_OBSERVABILITY_REQUIRED_FOR_ASYNC_WORKFLOWS,
+                    "Async workflows need observability",
+                    "Outbox, queue, retry, background worker, and saga designs must expose lag, retry, DLQ, "
+                            + "stuck-state, correlation-ID, and failure-rate signals.",
+                    InvariantSeverity.MAJOR,
+                    0.80),
 
             new InvariantDefinition(
                     InvariantDomain.RESEARCH_EVIDENCE,

@@ -61,7 +61,8 @@ public final class ProductionConsistencyCalibrator {
         QualityScore base = qualityScore(answer, summary, fallbackConfidence);
         return applyInvariantCap(base, invariantResult,
                 InvariantDomain.PAYMENT_TRANSFER,
-                InvariantDomain.URL_SHORTENER);
+                InvariantDomain.URL_SHORTENER,
+                InvariantDomain.DISTRIBUTED_SYSTEMS);
     }
 
     public static Calibration evaluate(String answer, String summary) {

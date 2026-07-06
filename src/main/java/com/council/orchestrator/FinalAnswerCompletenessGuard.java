@@ -223,7 +223,7 @@ final class FinalAnswerCompletenessGuard {
                 ### Core Safety Reasoning
                 %s
 
-                The source of truth is the database ledger, not Redis. Each successful transfer writes balanced debit and credit ledger entries, stores the idempotency result, and creates an outbox/CDC event inside the same transaction boundary.
+                The source of truth is the database ledger, not Redis. Each successful transfer writes balanced debit and credit ledger entries, stores the idempotency result, and creates an outbox/CDC event inside the same transaction boundary. Downstream consumers must be idempotent by event id because Kafka can deliver duplicates.
 
                 ### Tradeoffs
                 Payment correctness beats low latency when state is ambiguous. It is better to return `PROCESSING`, `PENDING_REVIEW`, or a stored response than to double debit, double capture, or emit events outside the committed ledger state.
@@ -254,7 +254,7 @@ final class FinalAnswerCompletenessGuard {
                 ```
 
                 ### Failure Modes
-                If the app crashes before commit, the idempotency record remains absent or `PROCESSING` and retry can resume safely. If it crashes after commit but before Kafka publish, the transactional outbox worker republishes idempotently. Balance invariant checks and ledger reconciliation detect drift before settlement.
+                If the app crashes before commit, the idempotency record remains absent or `PROCESSING` and retry can resume safely. If it crashes after commit but before Kafka publish, the transactional outbox worker republishes idempotently. Balance invariant checks and ledger reconciliation detect drift before settlement. Monitor outbox lag, publish failures, retry count, dead-letter count, duplicate consumer events, pending age, and reconciliation drift with correlation-id logs.
 
                 ### Common Mistakes
                 - Just updating balances directly instead of writing an immutable double-entry ledger.
@@ -263,6 +263,7 @@ final class FinalAnswerCompletenessGuard {
                 - Splitting debit and credit across non-atomic transactions.
                 - Publishing Kafka events before commit without an outbox.
                 - Treating Redis as the source of truth for balances or idempotency.
+                - Omitting idempotent consumers, outbox lag alerts, dead-letter handling, and reconciliation metrics.
                 """.formatted(answer.trim());
     }
 

@@ -12,7 +12,9 @@ class GoldenAnswerSnapshotTest {
     @DisplayName("Golden final-answer scenarios preserve semantic structure")
     void goldenFinalAnswerScenariosPreserveSemanticStructure() {
         for (GoldenAnswerScenario scenario : GoldenAnswerFixtures.all()) {
-            String answer = FinalAnswerTestSupport.compose(
+            String answer = scenario.hasStrongDraft()
+                    ? scenario.strongDraft()
+                    : FinalAnswerTestSupport.compose(
                     scenario.prompt(), scenario.weakDraft(), scenario.researchPack());
 
             GoldenAnswerAssertions.assertScenario(scenario, answer);

@@ -53,12 +53,45 @@ URL shortener deletion and redirect consistency:
 - `url.stampede_singleflight`
 - `url.no_maybe_stale_redirect`
 
+Generic distributed systems:
+- `distributed.idempotency_required_for_retries`
+- `distributed.outbox_required_for_db_plus_event`
+- `distributed.publish_before_commit_is_unsafe`
+- `distributed.cache_requires_invalidation_or_ttl`
+- `distributed.cache_stampede_not_handled`
+- `distributed.lock_requires_lease_and_fencing`
+- `distributed.timeout_state_is_ambiguous`
+- `distributed.event_consumer_must_handle_duplicates`
+- `distributed.event_ordering_not_guaranteed`
+- `distributed.read_after_write_consistency_not_addressed`
+- `distributed.saga_requires_compensation`
+- `distributed.observability_required_for_async_workflows`
+
 Research evidence quality:
 - `research.cites_evidence`
 - `research.valid_source_ids`
 - `research.conflict_handling`
 - `research.recency`
 - `research.no_unsupported_current_claims`
+
+## Distributed Systems Coverage
+
+The `DISTRIBUTED_SYSTEMS` domain catches production-safety misses that are not tied to one product template.
+It is intentionally trigger-based: a prompt must raise a relevant concern such as retries, DB plus Kafka/queue
+events, high-traffic caches, distributed locks, timeout ambiguity, at-least-once consumers, ordering, replica
+lag, sagas, or async workers before a specific invariant is enforced.
+
+Current score caps are calibrated to distinguish "sounds plausible" answers from production-ready designs:
+- Critical retry/idempotency, outbox, publish-before-commit, lock fencing, and timeout ambiguity misses cap
+  quality around `0.50`-`0.62`.
+- Major cache, duplicate-consumer, ordering, read-after-write, saga, and async-observability misses cap quality
+  around `0.68`-`0.80`.
+- Strong answers can still score high when they include the required control-flow contracts, not just keywords.
+
+Golden coverage now includes:
+- DB plus Kafka transactional outbox crash safety.
+- Redis cache high-traffic/stampede protection.
+- Distributed lock lease plus fencing-token correctness.
 
 ## Mutation Harness
 

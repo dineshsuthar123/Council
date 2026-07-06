@@ -6,5 +6,6 @@ package com.council.judge.invariant;
 public enum InvariantDomain {
     PAYMENT_TRANSFER,
     URL_SHORTENER,
+    DISTRIBUTED_SYSTEMS,
     RESEARCH_EVIDENCE
 }

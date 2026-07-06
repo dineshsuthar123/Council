@@ -22,7 +22,11 @@ public class ScenarioMutationHarness {
                 urlKafkaLagAndProducerFailure(),
                 urlRecentlyDeletedAliasVariant(),
                 researchConflictingSources(),
-                researchCurrentClaimWithoutCitations());
+                researchCurrentClaimWithoutCitations(),
+                distributedDbKafkaOutbox(),
+                distributedCacheStampede(),
+                distributedLockLeaseAndFencing(),
+                distributedSagaCompensation());
     }
 
     public ScenarioMutation paymentIdempotencyBodyMismatch() {
@@ -193,5 +197,63 @@ public class ScenarioMutationHarness {
                 0.70,
                 List.of(InvariantLibrary.RESEARCH_CITES_EVIDENCE,
                         InvariantLibrary.RESEARCH_NO_UNSUPPORTED_CURRENT_CLAIMS));
+    }
+
+    public ScenarioMutation distributedDbKafkaOutbox() {
+        return new ScenarioMutation(
+                "distributed.db-kafka-outbox-required",
+                InvariantDomain.DISTRIBUTED_SYSTEMS,
+                "DB plus Kafka event without outbox",
+                """
+                        An order service writes an order row to PostgreSQL and publishes OrderCreated to Kafka.
+                        Consumers drive fulfillment and notifications. The service must handle crashes, retries,
+                        duplicate events, and producer failure after commit.
+                        """,
+                0.60,
+                List.of(InvariantLibrary.DISTRIBUTED_OUTBOX_REQUIRED_FOR_DB_PLUS_EVENT,
+                        InvariantLibrary.DISTRIBUTED_EVENT_CONSUMER_MUST_HANDLE_DUPLICATES));
+    }
+
+    public ScenarioMutation distributedCacheStampede() {
+        return new ScenarioMutation(
+                "distributed.cache-stampede-hot-key",
+                InvariantDomain.DISTRIBUTED_SYSTEMS,
+                "cache stale vs cache down under high traffic",
+                """
+                        A product API caches product details in Redis. During a high traffic hot-key spike,
+                        Redis has cache misses and stale cache entries after writes. Explain the production
+                        cache strategy and how to protect PostgreSQL.
+                        """,
+                0.76,
+                List.of(InvariantLibrary.DISTRIBUTED_CACHE_REQUIRES_INVALIDATION_OR_TTL,
+                        InvariantLibrary.DISTRIBUTED_CACHE_STAMPEDE_NOT_HANDLED));
+    }
+
+    public ScenarioMutation distributedLockLeaseAndFencing() {
+        return new ScenarioMutation(
+                "distributed.lock-lease-fencing-required",
+                InvariantDomain.DISTRIBUTED_SYSTEMS,
+                "distributed lock correctness",
+                """
+                        Multiple worker nodes use a distributed lock so only one worker updates a shared
+                        account aggregate at a time. A worker can pause longer than the lock timeout and then
+                        resume. Explain the safe lock contract.
+                        """,
+                0.55,
+                List.of(InvariantLibrary.DISTRIBUTED_LOCK_REQUIRES_LEASE_AND_FENCING));
+    }
+
+    public ScenarioMutation distributedSagaCompensation() {
+        return new ScenarioMutation(
+                "distributed.saga-compensation-required",
+                InvariantDomain.DISTRIBUTED_SYSTEMS,
+                "multi-service saga compensation",
+                """
+                        Checkout reserves inventory, charges payment, and creates shipment across separate
+                        services. Network calls can fail after some steps succeed. Explain the production
+                        workflow and failure handling.
+                        """,
+                0.68,
+                List.of(InvariantLibrary.DISTRIBUTED_SAGA_REQUIRES_COMPENSATION));
     }
 }

@@ -33,6 +33,7 @@ class ScenarioMutationHarnessTest {
         assertTrue(mutations.stream().anyMatch(m -> m.domain() == InvariantDomain.PAYMENT_TRANSFER));
         assertTrue(mutations.stream().anyMatch(m -> m.domain() == InvariantDomain.URL_SHORTENER));
         assertTrue(mutations.stream().anyMatch(m -> m.domain() == InvariantDomain.RESEARCH_EVIDENCE));
+        assertTrue(mutations.stream().anyMatch(m -> m.domain() == InvariantDomain.DISTRIBUTED_SYSTEMS));
     }
 
     @Test
@@ -75,6 +76,12 @@ class ScenarioMutationHarnessTest {
                 research.prompt(), strongResearchAnswer(), researchPackFor(research));
         assertFalse(researchResult.hasViolations(),
                 () -> "Unexpected research violations: " + researchResult.violations());
+
+        ScenarioMutation distributed = harness.distributedDbKafkaOutbox();
+        InvariantCriticResult distributedResult = critic.evaluate(
+                distributed.prompt(), strongDistributedOutboxAnswer());
+        assertFalse(distributedResult.hasViolations(),
+                () -> "Unexpected distributed violations: " + distributedResult.violations());
     }
 
     private String unsafeAnswerFor(ScenarioMutation mutation) {
@@ -82,6 +89,7 @@ class ScenarioMutationHarnessTest {
             case PAYMENT_TRANSFER -> unsafePaymentAnswer(mutation);
             case URL_SHORTENER -> unsafeUrlAnswer(mutation);
             case RESEARCH_EVIDENCE -> unsafeResearchAnswer();
+            case DISTRIBUTED_SYSTEMS -> unsafeDistributedAnswer(mutation);
         };
     }
 
@@ -123,6 +131,33 @@ class ScenarioMutationHarnessTest {
                 """;
     }
 
+    private String unsafeDistributedAnswer(ScenarioMutation mutation) {
+        if (mutation.expectedInvariantIds().contains(
+                InvariantLibrary.DISTRIBUTED_CACHE_REQUIRES_INVALIDATION_OR_TTL)) {
+            return """
+                    Read product details from Redis when available and otherwise query PostgreSQL. During high
+                    traffic spikes, retry database reads with exponential backoff.
+                    """;
+        }
+        if (mutation.expectedInvariantIds().contains(
+                InvariantLibrary.DISTRIBUTED_LOCK_REQUIRES_LEASE_AND_FENCING)) {
+            return """
+                    Use SETNX to acquire the distributed lock, do the account update, and delete the key when done.
+                    """;
+        }
+        if (mutation.expectedInvariantIds().contains(
+                InvariantLibrary.DISTRIBUTED_SAGA_REQUIRES_COMPENSATION)) {
+            return """
+                    Call inventory, then payment, then shipment in order. If a later step fails, log the error
+                    and retry the whole checkout request.
+                    """;
+        }
+        return """
+                Write the order row, publish OrderCreated directly to Kafka, and let consumers process messages
+                normally. If Kafka fails, log the error and try again later.
+                """;
+    }
+
     private String strongPaymentAnswer() {
         return """
                 Lock or insert the idempotency record before money movement and store a normalized request
@@ -130,8 +165,11 @@ class ScenarioMutationHarnessTest {
                 request returns PROCESSING/current status or replays the stored success response. Debit, credit,
                 transfer state, and a transactional outbox event are committed atomically in one PostgreSQL
                 transaction with wallet rows locked in deterministic order. An outbox worker publishes Kafka
-                after commit. Crash recovery resumes from stored status and reconciliation checks ledger
-                invariants, so retries never double debit or double capture.
+                after commit. Downstream consumers are idempotent by unique event id using processed_events,
+                so duplicate deliveries are ignored. Crash recovery resumes from stored status and reconciliation
+                checks ledger invariants, so retries never double debit or double capture. Observe outbox lag,
+                publish failures, retry count, dead-letter count, duplicate consumer events, pending age, and
+                correlation id logs.
                 """;
     }
 
@@ -157,6 +195,18 @@ class ScenarioMutationHarnessTest {
                 The sources conflict: S1 reports the feature launched in March, while S2 says the launch was
                 delayed until May. Because S2 is the more recent dated source, I would present May as the
                 better-supported current status while noting that the March report is superseded context [S1][S2].
+                """;
+    }
+
+    private String strongDistributedOutboxAnswer() {
+        return """
+                Put the order row and outbox event in the same PostgreSQL transaction. The API uses an
+                idempotency key/request hash so retries replay the stored result. A relay worker publishes Kafka
+                after commit with a unique event id, retry/backoff, outbox lag metrics, and a DLQ after retries
+                are exhausted. Consumers insert processed_event ids before applying side effects, so duplicate
+                deliveries are ignored. Use per-order partition keys and event versions for ordered status
+                transitions, plus correlation id logs and alerts for outbox backlog, publish failures, retry count,
+                consumer lag, and stuck event age.
                 """;
     }
 
