@@ -14,13 +14,20 @@ spring:
     enabled: false
 
 council:
+  provider-mode: free_first
   research:
     enabled: true
+    mode: auto
+    external-research-enabled: true
     api-key: ""
   security:
     admin-username: admin
     admin-password: test-admin-password
   providers:
+    ollama:
+      enabled: false
+      preflight:
+        enabled: false
     # ── Active providers (all disabled for unit tests — live test overrides) ──
     nvidia:
       enabled: false

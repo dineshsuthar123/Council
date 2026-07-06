@@ -287,6 +287,40 @@ If Maven is not installed on the host, run the Java checks in the project-standa
 docker run --rm -v "${PWD}:/workspace" -v "${env:USERPROFILE}\.m2:/root/.m2" -w /workspace maven:3.9.9-eclipse-temurin-21 mvn test
 ```
 
+If your local `.env` is set to `COUNCIL_PROVIDER_MODE=local_only`, use explicit
+CI-safe overrides so Dockerized tests mirror the default PR posture and do not
+depend on local models or paid providers:
+
+```powershell
+docker run --rm `
+  -e COUNCIL_PROVIDER_MODE=free_first `
+  -e COUNCIL_RESEARCH_MODE=auto `
+  -e COUNCIL_EXTERNAL_RESEARCH_ENABLED=true `
+  -v "${PWD}:/workspace" `
+  -v "${env:USERPROFILE}\.m2:/root/.m2" `
+  -w /workspace `
+  maven:3.9.9-eclipse-temurin-21 `
+  mvn test
+```
+
+The same command for bash:
+
+```bash
+docker run --rm \
+  -e COUNCIL_PROVIDER_MODE=free_first \
+  -e COUNCIL_RESEARCH_MODE=auto \
+  -e COUNCIL_EXTERNAL_RESEARCH_ENABLED=true \
+  -v "${PWD}:/workspace" \
+  -v "${HOME}/.m2:/root/.m2" \
+  -w /workspace \
+  maven:3.9.9-eclipse-temurin-21 \
+  mvn test
+```
+
+These overrides match the deterministic test profile: live provider tests remain
+gated, provider credentials are not required, and `local_only` demo settings in
+your `.env` do not leak into the container test run.
+
 Live provider tests are gated and should not run in default PR CI. Enable them only in trusted environments with explicit credentials and quota:
 
 ```bash
@@ -311,10 +345,14 @@ mvn test -Dlocal.provider.tests=true
 
 ## Documentation
 
-- Runtime routing, budgets, and provider diagnostics: `docs/RUNTIME.md`
+- Documentation index: `docs/README.md`
+- Architecture overview: `docs/ARCHITECTURE.md`
+- API reference: `docs/API.md`
+- Runtime routing, budgets, local Ollama mode, and provider diagnostics: `docs/RUNTIME.md`
+- CI, deterministic testing, and supply-chain checks: `docs/CI.md`
+- Evaluator and invariant system: `docs/EVALUATOR.md`
 - Trace redaction, retention, and export operations: `docs/TRACE_OPERATIONS.md`
-- Evaluator design notes: `docs/EVALUATOR.md`
-- Historical implementation notes: `PROJECT_STATUS.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_SUMMARY.md`
+- Contributing guide: `CONTRIBUTING.md`
 
 ## Project Progress
 

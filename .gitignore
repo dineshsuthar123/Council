@@ -25,3 +25,19 @@ node_modules/
 test-results/
 playwright-report/
 
+# Generated reports and local scratch output
+coverage/
+reports/
+tmp/
+*.tmp
+*.bak
+*.orig
+*.rej
+*.local
+local-reports/
+validation-reports/
+implementation-summaries/
+pasted-text*.txt
+*.trace.json
+*.har
+
