@@ -278,6 +278,25 @@ If Maven is not installed on the host, run the Java checks in the project-standa
 docker run --rm -v "${PWD}:/workspace" -v "${env:USERPROFILE}\.m2:/root/.m2" -w /workspace maven:3.9.9-eclipse-temurin-21 mvn test
 ```
 
+If your local `.env` is set to `COUNCIL_PROVIDER_MODE=local_only`, use explicit
+CI-safe overrides so Dockerized tests mirror the default PR posture and do not
+depend on local models or paid providers:
+
+```powershell
+docker run --rm `
+  -v "${PWD}:/workspace" `
+  -v "${env:USERPROFILE}\.m2:/root/.m2" `
+  -w /workspace `
+  -e COUNCIL_PROVIDER_MODE=free_first `
+  -e COUNCIL_RESEARCH_MODE=auto `
+  -e COUNCIL_EXTERNAL_RESEARCH_ENABLED=true `
+  maven:3.9.9-eclipse-temurin-21 mvn test
+```
+
+These overrides match the deterministic test profile: live provider tests remain
+gated, provider credentials are not required, and `local_only` demo settings in
+your `.env` do not leak into the container test run.
+
 Live provider tests are gated and should not run in default PR CI. Enable them only in trusted environments with explicit credentials and quota:
 
 ```bash

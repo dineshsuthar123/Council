@@ -197,6 +197,12 @@ If Maven is not installed locally, the README documents this Java 21 Docker path
 docker run --rm -v "${PWD}:/workspace" -v "${env:USERPROFILE}\.m2:/root/.m2" -w /workspace maven:3.9.9-eclipse-temurin-21 mvn test
 ```
 
+When your local `.env` uses `COUNCIL_PROVIDER_MODE=local_only`, prefer the
+README's CI-safe Docker Maven variant with explicit `COUNCIL_PROVIDER_MODE`,
+`COUNCIL_RESEARCH_MODE`, and `COUNCIL_EXTERNAL_RESEARCH_ENABLED` overrides. That
+keeps contributor tests aligned with default CI while live provider tests stay
+behind their explicit system-property gates.
+
 ## Running Tests Without Ollama
 
 You do not need Ollama or local model files for normal contribution work.
