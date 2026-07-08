@@ -160,8 +160,26 @@ mvn spring-boot:run
 Verify local model visibility:
 
 ```bash
+ollama list
 curl http://localhost:11434/api/tags
 ```
+
+If Council runs in Docker while Ollama runs on the Windows host, verify the
+host-side daemon first with the commands above, then point Council at
+`http://host.docker.internal:11434`. If `ollama list` fails on Windows with a
+locked log file or permission error, fix or restart the local Ollama daemon
+before changing Council provider settings; that symptom means Ollama itself is
+not starting cleanly.
+
+From a container network path, verify the Docker host route with:
+
+```bash
+docker run --rm curlimages/curl:8.11.1 http://host.docker.internal:11434/api/tags
+```
+
+Normal deterministic tests do not require Ollama. Only `local_only` runtime
+demos and explicitly gated local provider smoke tests need the daemon and local
+models.
 
 Local models are slower and usually lower quality than elite hosted models, but they are excellent for free drafts, critics, summarization, offline demos, and a no-credit fallback backbone. Council still judges and calibrates local answers normally; it does not inflate scores because a provider is local.
 
