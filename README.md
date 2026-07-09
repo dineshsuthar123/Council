@@ -375,3 +375,7 @@ Near-term focus:
 - Calibrate live Blackbox model IDs against account availability without changing user-managed model config automatically.
 - Continue expanding golden hard-question suites across distributed systems, payments, research, and security.
 - Improve answer synthesis templates for more domains while preserving deterministic evaluation and traceability.
+
+## Contributing
+
+Issues labeled `good first issue` are a great place to start. PRs welcome!
