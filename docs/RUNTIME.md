@@ -162,6 +162,28 @@ such as:
 ollama pull qwen2.5-coder:7b
 ```
 
+Before debugging Council provider configuration, verify that the local Ollama
+daemon is healthy:
+
+```bash
+ollama list
+curl http://localhost:11434/api/tags
+```
+
+When Council runs in Docker and Ollama runs on the Windows host, the container
+must use `OLLAMA_BASE_URL=http://host.docker.internal:11434`; `localhost` from
+inside the container points back to the container, not the host daemon.
+Verify the Docker host route with:
+
+```bash
+docker run --rm curlimages/curl:8.11.1 http://host.docker.internal:11434/api/tags
+```
+
+On Windows, Ollama startup can fail before Council is involved if a log file is
+locked or the process cannot write to its log directory. In that case, `ollama
+list` or the `/api/tags` check fails locally as well. Restart Ollama or clear the
+local permission issue first, then re-run the verification commands.
+
 Optional live preflight can be enabled with `OLLAMA_PREFLIGHT_ENABLED=true`.
 The default suite never requires Ollama. To run the gated local smoke test:
 
