@@ -363,14 +363,14 @@ mvn test -Dlocal.provider.tests=true
 
 ## Documentation
 
-- Documentation index: `docs/README.md`
-- Architecture overview: `docs/ARCHITECTURE.md`
-- API reference: `docs/API.md`
-- Runtime routing, budgets, local Ollama mode, and provider diagnostics: `docs/RUNTIME.md`
-- CI, deterministic testing, and supply-chain checks: `docs/CI.md`
-- Evaluator and invariant system: `docs/EVALUATOR.md`
-- Trace redaction, retention, and export operations: `docs/TRACE_OPERATIONS.md`
-- Contributing guide: `CONTRIBUTING.md`
+- Documentation index: [`docs/README.md`](docs/README.md)
+- Architecture overview: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- API reference: [`docs/API.md`](docs/API.md)
+- Runtime routing, budgets, local Ollama mode, and provider diagnostics: [`docs/RUNTIME.md`](docs/RUNTIME.md)
+- CI, deterministic testing, and supply-chain checks: [`docs/CI.md`](docs/CI.md)
+- Evaluator and invariant system: [`docs/EVALUATOR.md`](docs/EVALUATOR.md)
+- Trace redaction, retention, and export operations: [`docs/TRACE_OPERATIONS.md`](docs/TRACE_OPERATIONS.md)
+- Contributing guide: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 
 ## Project Progress
 
